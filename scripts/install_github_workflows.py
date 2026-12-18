@@ -505,71 +505,6 @@ def inspect_remote_workflow_status_check(api, repository, path, ref=None):
     return None
 
 
-def detect_cmake_mpi_project(api=None, repository=None, default_branch=None, workspace_dir=None):
-    """Detect if a repository or local workspace contains a CMake project with MPI/OpenCL.
-
-    Returns a dict with:
-        detected: bool - True if CMake project (CMakeLists.txt) is detected
-        has_mpi: bool - True if MPI references found in CMakeLists.txt
-        has_opencl: bool - True if OpenCL references found in CMakeLists.txt
-        ranks: list[int] - Recommended smoke test rank counts [1, 2]
-        runner_dependencies: list[str] - Recommended apt packages
-        build_commands: list[str] - Recommended build commands
-        test_commands: list[str] - Recommended test commands
-        ccache: bool - Default True
-        opencl: bool - Default matches has_opencl
-        manual_build: bool - Default False
-    """
-    default_branch = default_branch or "main"
-    cmake_text = None
-
-    if api is not None and repository is not None:
-        try:
-            url = f"/repos/{repository}/contents/CMakeLists.txt?ref={quote(default_branch, safe='')}"
-            status, body = api.request("GET", url)
-            if status == 200 and isinstance(body, dict) and isinstance(body.get("content"), str):
-                encoded = "".join(body["content"].split())
-                cmake_text = base64.b64decode(encoded).decode("utf-8", errors="replace")
-        except Exception:
-            pass
-
-    if cmake_text is None:
-        dir_path = Path(workspace_dir) if workspace_dir else Path.cwd()
-        cmake_file = dir_path / "CMakeLists.txt"
-        if cmake_file.is_file():
-            try:
-                cmake_text = cmake_file.read_text(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
-
-    if cmake_text is None:
-        return {
-            "detected": False,
-            "has_mpi": False,
-            "has_opencl": False,
-        }
-
-    has_mpi = any(token in cmake_text for token in ("MPI", "find_package(MPI", "MPI_C", "MPI_CXX", "mpi.h", "MPI_Init"))
-    has_opencl = any(token.lower() in cmake_text.lower() for token in ("OpenCL", "find_package(OpenCL", "CL/cl.h", "opencl"))
-
-    deps = ["libopenmpi-dev", "openmpi-bin"]
-    if has_opencl:
-        deps.extend(["pocl-opencl-icd", "ocl-icd-opencl-dev", "opencl-headers", "clinfo"])
-
-    return {
-        "detected": True,
-        "has_mpi": has_mpi,
-        "has_opencl": has_opencl,
-        "ranks": [1, 2],
-        "runner_dependencies": deps,
-        "build_commands": ["cmake -B build -S .", "cmake --build build"],
-        "test_commands": ["ctest --test-dir build --output-on-failure"],
-        "ccache": True,
-        "opencl": has_opencl,
-        "manual_build": False,
-    }
-
-
 def _glob_to_regex(pat):
     """Convert a glob pattern with ** globstar support into a compiled regex."""
     i, n = 0, len(pat)
@@ -2609,18 +2544,6 @@ def install_selected(api, repository, workflow_stage=None, review_stage=None, is
                            hook_packages=hook_pkgs, allow_removed_skills=skill_removals)
 
 
-PYTHON_INDICATOR_FILES = (
-    "pyproject.toml",
-    "setup.py",
-    "setup.cfg",
-    "requirements.txt",
-    "Pipfile",
-    "Pipfile.lock",
-    "poetry.lock",
-    ".python-version",
-    "environment.yml",
-)
-
 PYTHON_DEPENDENCY_MANIFESTS = ("requirements.txt", "pyproject.toml", "setup.py")
 
 
@@ -2651,102 +2574,6 @@ def detect_python_dependency_manifest(api=None, repository=None, ref=None):
             if status == 200:
                 return True
     return False
-
-
-def detect_python_project(api=None, repository=None, root_dir=None, inventory=None):
-    """Detect whether the target repository is a Python project from metadata, API, or local files."""
-    if inventory and isinstance(inventory, dict):
-        if inventory.get("repository", {}).get("language") == "Python":
-            return True
-        langs = inventory.get("languages")
-        if isinstance(langs, dict) and langs.get("Python", 0) > 0:
-            return True
-
-    if api is not None and repository:
-        base = f"/repos/{repository}"
-        try:
-            res = api.request("GET", f"{base}/languages")
-            if isinstance(res, tuple) and len(res) == 2:
-                status, langs = res
-                if status == 200 and isinstance(langs, dict) and langs.get("Python", 0) > 0:
-                    return True
-        except Exception:
-            pass
-        try:
-            res = api.request("GET", base)
-            if isinstance(res, tuple) and len(res) == 2:
-                status, repo_info = res
-                if status == 200 and isinstance(repo_info, dict) and repo_info.get("language") == "Python":
-                    return True
-        except Exception:
-            pass
-
-    if root_dir is not None:
-        root = Path(root_dir)
-        for fname in PYTHON_INDICATOR_FILES:
-            if (root / fname).is_file():
-                return True
-        # Check for python files in common code paths
-        for sub in ("", "src", "tests", "scripts"):
-            subpath = root / sub if sub else root
-            if subpath.is_dir():
-                try:
-                    if any(subpath.glob("*.py")):
-                        return True
-                except OSError:
-                    pass
-        return False
-
-    return False
-
-
-def detect_python_package_manager(root_dir=None):
-    """Detect default or existing package manager (pip or uv) from project files."""
-    root = Path(root_dir) if root_dir is not None else Path.cwd()
-    if (root / "uv.lock").is_file():
-        return "uv"
-    pyproject = root / "pyproject.toml"
-    if pyproject.is_file():
-        try:
-            content = pyproject.read_text(encoding="utf-8", errors="ignore")
-            if "[tool.uv]" in content:
-                return "uv"
-        except OSError:
-            pass
-    return "pip"
-
-
-def detect_git_lfs(root_dir=None, api=None, repository=None):
-    """Detect if repository uses Git LFS from .gitattributes or git configuration."""
-    if root_dir is not None:
-        root = Path(root_dir)
-        gitattrs = root / ".gitattributes"
-        if gitattrs.is_file():
-            try:
-                content = gitattrs.read_text(encoding="utf-8", errors="ignore")
-                if "filter=lfs" in content:
-                    return True
-            except OSError:
-                pass
-    return False
-
-
-def detect_python_versions(root_dir=None):
-    """Detect configured or recommended Python versions for CI matrix."""
-    if root_dir is not None:
-        py_ver_file = Path(root_dir) / ".python-version"
-        if py_ver_file.is_file():
-            try:
-                ver_line = py_ver_file.read_text(encoding="utf-8", errors="ignore").strip().splitlines()
-                if ver_line:
-                    v = ver_line[0].strip()
-                    m = re.match(r"^(\d+\.\d+)", v)
-                    if m:
-                        matched = m.group(1)
-                        return [matched]
-            except OSError:
-                pass
-    return list(DEFAULT_PYTHON_VERSIONS)
 
 
 def main(argv=None):

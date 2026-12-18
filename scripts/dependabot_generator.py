@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List
 
 
 ALLOWED_CADENCES = {"monthly", "weekly", "daily"}
@@ -121,22 +121,4 @@ def render_dependabot_config(stage_or_config: dict) -> str:
                 lines.append('          - "patch"')
 
     return "\n".join(lines) + "\n"
-
-
-def detect_dependabot_ecosystems(api=None, repository=None, root_dir=None, inventory=None) -> List[str]:
-    """Detect package ecosystems relevant to the target repository."""
-    ecosystems = ["github-actions"]
-    # Check for python
-    try:
-        from scripts.install_github_workflows import detect_python_project
-    except ImportError:
-        try:
-            from install_github_workflows import detect_python_project
-        except ImportError:
-            detect_python_project = None
-
-    if detect_python_project and detect_python_project(api, repository, root_dir, inventory):
-        ecosystems.insert(0, "pip")
-
-    return ecosystems
 

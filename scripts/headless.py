@@ -1,4 +1,4 @@
-"""Headless policy execution runner for sciflow-cicd."""
+"""Declarative Setup policy execution runner for sciflow-cicd."""
 
 import json
 import hashlib
@@ -24,7 +24,7 @@ def run_headless_apply(
     plan_path: Optional[str] = None,
     token_env: str = "GITHUB_TOKEN",
 ) -> int:
-    """Inspect or execute a Policy without interactive prompts."""
+    """Inspect or execute a Policy via Declarative Setup."""
     dry_run_input = dry_run_path or plan_path
     token = resolve_github_token(token_env=token_env, explicit_token=token)
 

@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from scripts.cli import build_parser, main, run_interactive
+from scripts.cli import build_parser, main
 
 SCIFLOW_CICD = ROOT_DIR / "sciflow-cicd"
 
@@ -43,8 +44,15 @@ class CliSkeletonSubprocessTests(unittest.TestCase):
 
         self.assertIn("usage:", stdout, "Help output must include usage")
         self.assertIn("github repository configuration", stdout, "Help output must include description")
+        self.assertIn("declarative setup", stdout, "Help output must reflect Declarative Setup")
         self.assertIn("available commands", stdout, "Help output must include available commands section")
         self.assertIn("apply", stdout, "Help output must list available apply command")
+        self.assertNotIn("interactive", stdout, "Help output must not mention interactive mode")
+        self.assertNotIn("headless", stdout, "Help output must not mention headless mode")
+        self.assertIsNone(
+            re.search(r"^\s+setup\b", proc.stdout, re.MULTILINE),
+            "Help output must no longer list setup subcommand",
+        )
 
     def test_apply_policy_invocation(self):
         """Verify sciflow-cicd apply --policy <path> invokes headless apply runner."""
@@ -61,19 +69,30 @@ class CliSkeletonSubprocessTests(unittest.TestCase):
         self.assertIn("error:", proc.stderr.lower())
         self.assertIn("github_token", proc.stderr.lower())
 
-    def test_zero_arguments_routes_to_interactive_entrypoint(self):
-        """Verify sciflow-cicd with no arguments routes to interactive entrypoint."""
-        proc = subprocess.run(
+    def test_zero_arguments_prints_help_and_exits_zero(self):
+        """Verify sciflow-cicd with no arguments prints --help and exits 0."""
+        zero_proc = subprocess.run(
             [str(SCIFLOW_CICD)],
             capture_output=True,
             text=True,
         )
-        self.assertNotEqual(proc.returncode, 0, "Interactive session should exit non-zero when GITHUB_TOKEN is missing")
-        self.assertIn(
-            "interactive",
-            proc.stdout.lower(),
-            f"Expected interactive entrypoint message, got: {proc.stdout}",
+        help_proc = subprocess.run(
+            [str(SCIFLOW_CICD), "--help"],
+            capture_output=True,
+            text=True,
         )
+        self.assertEqual(zero_proc.returncode, 0, f"Zero-argument invocation failed: {zero_proc.stderr}")
+        self.assertEqual(zero_proc.stdout, help_proc.stdout)
+
+    def test_setup_subcommand_exits_two_as_invalid_command(self):
+        """Verify sciflow-cicd setup fails with exit code 2 as an invalid command."""
+        proc = subprocess.run(
+            [str(SCIFLOW_CICD), "setup"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 2, f"Expected exit 2 for removed setup command, got {proc.returncode}")
+        self.assertIn("invalid choice", proc.stderr.lower())
 
 
     def test_invalid_command_produces_error_and_exits_nonzero(self):
@@ -338,17 +357,17 @@ class CliModuleUnitTests(unittest.TestCase):
 
     def test_main_routing(self):
         """Verify main() routing behavior with explicit argv."""
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
 
-        mock_session = MagicMock()
-        # Empty argv routes to interactive
+        # Empty argv prints help and returns 0
         saved_stdout = sys.stdout
         try:
             sys.stdout = io.StringIO()
-            with patch("scripts.cli.init_interactive_session", return_value=mock_session):
-                ret_interactive = main([])
-            self.assertEqual(ret_interactive, 0)
-            self.assertIn("interactive", sys.stdout.getvalue().lower())
+            ret_empty = main([])
+            self.assertEqual(ret_empty, 0)
+            help_output = sys.stdout.getvalue().lower()
+            self.assertIn("usage:", help_output)
+            self.assertIn("available commands", help_output)
 
             # Apply command routes to headless apply
             with patch("scripts.cli.run_headless_apply", return_value=0) as mock_apply:
@@ -461,32 +480,6 @@ class CliModuleUnitTests(unittest.TestCase):
                 mock_run.assert_called_once()
                 self.assertEqual(mock_run.call_args.kwargs["interval_seconds"], 15.0)
                 self.assertEqual(mock_run.call_args.kwargs["max_cycles"], 2)
-        finally:
-            sys.stdout = saved_stdout
-
-    def test_run_interactive_success(self):
-        """Verify interactive entrypoint executes and returns 0 when session initializes."""
-        from unittest.mock import MagicMock, patch
-
-        mock_session = MagicMock()
-        saved_stdout = sys.stdout
-        try:
-            sys.stdout = io.StringIO()
-            with patch("scripts.cli.init_interactive_session", return_value=mock_session):
-                self.assertEqual(run_interactive(), 0)
-            self.assertIn("interactive", sys.stdout.getvalue().lower())
-        finally:
-            sys.stdout = saved_stdout
-
-    def test_run_interactive_failure(self):
-        """Verify interactive entrypoint returns 1 when session initialization fails."""
-        from unittest.mock import patch
-
-        saved_stdout = sys.stdout
-        try:
-            sys.stdout = io.StringIO()
-            with patch("scripts.cli.init_interactive_session", return_value=None):
-                self.assertEqual(run_interactive(), 1)
         finally:
             sys.stdout = saved_stdout
 
