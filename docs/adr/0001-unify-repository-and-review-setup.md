@@ -5,3 +5,8 @@ Open Code Review Setup was previously extracted as an independent private produc
 
 > [!NOTE]
 > **Superseding note (Issue #50):** Advisory Review has been decoupled from the Setup Pull Request and in-repo Actions workflows. Advisory Review runs exclusively via an external systemd OCR runner (`sciflow-cicd ocr`) per Issue #50 and [Advisory Review guide](../advisory-review.md).
+
+---
+
+> [!NOTE]
+> **Discontinuation note (Issue #97):** Interactive Setup, Resume State, Setup Profiles, and Universal Common Baseline Governance were subsequently discontinued in favor of **Declarative Setup** (`sciflow-cicd dry-run` and `sciflow-cicd apply` driven by a **Policy** document).

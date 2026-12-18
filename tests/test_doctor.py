@@ -760,8 +760,7 @@ class DoctorContractHardeningTests(unittest.TestCase):
             data = json.loads(out.getvalue())
             self.assertEqual(data["repository"], "acme/project")
 
-    def test_doctor_and_interactive_and_headless_token_wiring(self):
-        from scripts.interactive import init_interactive_session
+    def test_doctor_and_headless_token_wiring(self):
         from scripts.headless import run_headless_apply
 
         # Custom --token-env in run_doctor fails closed even when GITHUB_TOKEN is set
@@ -781,14 +780,7 @@ class DoctorContractHardeningTests(unittest.TestCase):
         self.assertIn(rc, (0, 1))
         mock_api_cls.assert_called_once_with("cli-tok")
 
-        # Interactive setup resolves GH_TOKEN without GITHUB_TOKEN
-        with patch.dict(os.environ, {"GH_TOKEN": "gh-interactive-tok"}, clear=True), \
-                patch("scripts.interactive.GitHubApi") as mock_api_cls, \
-                patch("scripts.interactive.prompt_target_repository", return_value=None):
-            init_interactive_session(in_stream=io.StringIO(""), out_stream=io.StringIO(), err_stream=io.StringIO())
-        mock_api_cls.assert_called_once_with("gh-interactive-tok")
-
-        # Headless mode resolves GH_TOKEN without GITHUB_TOKEN
+        # Declarative Setup resolves GH_TOKEN without GITHUB_TOKEN
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             f.write(json.dumps({"version": 1, "repository": "acme/project", "stages": [{"name": "actions"}]}))
             policy_path = f.name

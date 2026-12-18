@@ -3,7 +3,7 @@
 A Policy is a JSON document with `version: 1` or `version: 2` and a nonempty `stages` array that declares the desired end-state of repository configuration. It may optionally specify a target `repository` (in `OWNER/REPO` format). Stages are opt-in, may occur once each, and run in the order written.
 
 - **Policy version 1**: Accepted with its existing document format and standard repository configuration stages. The `files` stage now proposes an owner-reviewed Setup Pull Request instead of writing to the default branch during apply.
-- **Policy version 2**: Assembled by Interactive Setup and supported in Headless Mode. Adds support for opt-in Agent Skills, Scientific CI Profiles, Hooks, and Dependabot.
+- **Policy version 2**: Supported by **Declarative Setup**. Adds support for opt-in Agent Skills, Scientific CI Profiles, Hooks, and Dependabot.
 
 The example in [`examples/setup-policy.json`](../examples/setup-policy.json) demonstrates a Policy version 1 configuration. The example in [`examples/setup-policy-v2-agent-skills.json`](../examples/setup-policy-v2-agent-skills.json) demonstrates a Policy version 2 configuration.
 
@@ -14,15 +14,15 @@ field, version, and workflow decisions in the scientific setup core.
 
 ### Public client contract
 
-`sciflow-cicd` is the client entry point. Interactive Setup (`sciflow-cicd`) gathers choices, shows Inventory and a Dry-Run, saves a version 2 Policy, and asks before apply. Headless Mode uses the same Policy planner through `sciflow-cicd dry-run --policy PATH` and `sciflow-cicd apply --policy PATH --dry-run-result DRY_RUN_JSON`; both accept `--repo OWNER/REPO` to override the Policy target. Save the Dry-Run JSON and pass it to apply. The Dry-Run returns observed `inventory`, `mode: "dry-run"`, `repository`, `policy_sha256`, and `changes`. Each proposed setting change includes its stage, scope, operation, path, current observation, desired state, reason, and `planned` status. An empty `changes` array has `status: "no-op"` when no Setup Pull Request remains pending. Dry-Run does not issue mutating GitHub requests. Security endpoints that expose an `enabled` value report the observed and desired boolean state rather than only the HTTP response code.
+`sciflow-cicd` is the client entry point. **Declarative Setup** uses the Policy planner through `sciflow-cicd dry-run --policy PATH` and `sciflow-cicd apply --policy PATH --dry-run-result DRY_RUN_JSON`; both accept `--repo OWNER/REPO` to override the Policy target. Save the Dry-Run JSON and pass it to apply. The Dry-Run returns observed `inventory`, `mode: "dry-run"`, `repository`, `policy_sha256`, and `changes`. Each proposed setting change includes its stage, scope, operation, path, current observation, desired state, reason, and `planned` status. An empty `changes` array has `status: "no-op"` when no Setup Pull Request remains pending. Dry-Run does not issue mutating GitHub requests. Security endpoints that expose an `enabled` value report the observed and desired boolean state rather than only the HTTP response code.
 
-Headless apply returns JSON with `mode: "apply"`, `repository`, and `changes`. It checks the saved Dry-Run against the Policy and repository, recomputes the selected changes from live state, and blocks before writes if any selected preflight is blocked or the inspected change set changed. It writes only operations selected by the accepted Dry-Run and verifies direct settings afterward. Exit code `0` means no blocking or unverified change, including no-op; `1` means invalid input, authentication, or an API error that prevents execution; `2` means a reported `blocked`, `failed`, or `unverified` change. A `pending` change requires owner action or later verification and remains visible in the result. Generate and inspect a fresh Dry-Run after a stale result or before retrying an apply.
+Declarative apply (`sciflow-cicd apply`) returns JSON with `mode: "apply"`, `repository`, and `changes`. It checks the saved Dry-Run against the Policy and repository, recomputes the selected changes from live state, and blocks before writes if any selected preflight is blocked or the inspected change set changed. It writes only operations selected by the accepted Dry-Run and verifies direct settings afterward. Exit code `0` means no blocking or unverified change, including no-op; `1` means invalid input, authentication, or an API error that prevents execution; `2` means a reported `blocked`, `failed`, or `unverified` change. A `pending` change requires owner action or later verification and remains visible in the result. Generate and inspect a fresh Dry-Run after a stale result or before retrying an apply.
 
-The first complete science-focused path is the repository `features` stage, including `issues`: Interactive Setup and Headless Mode produce the same planned repository setting change. Existing version 1 Policies remain accepted, as required by the integration ADR. Interactive Setup continues to write version 2. Selected authored files now follow the owner-reviewed Setup Pull Request decision. Scientific CI profiles, proportional security controls, citation, releases, skills, hooks, and worker capabilities are added through this Policy and Dry-Run boundary in their owning issues.
+The first complete science-focused path is the repository `features` stage, including `issues`, executed via **Declarative Setup**. Existing version 1 Policies remain accepted, as required by the integration ADR, alongside version 2 Policies. Selected authored files now follow the owner-reviewed Setup Pull Request decision. Scientific CI profiles, proportional security controls, citation, releases, skills, hooks, and worker capabilities are added through this Policy and Dry-Run boundary in their owning issues.
 
-### Headless Mode via `sciflow-cicd`
+### Declarative Setup via `sciflow-cicd`
 
-Apply a Policy in Headless Mode using the `sciflow-cicd` CLI:
+Apply a Policy in **Declarative Setup** using the `sciflow-cicd` CLI:
 
 ```bash
 # Apply a policy file (uses target repository declared in the policy document)
@@ -34,7 +34,7 @@ sciflow-cicd dry-run --policy examples/setup-policy.json --repo OWNER/REPO > .lo
 sciflow-cicd apply --policy examples/setup-policy.json --repo OWNER/REPO --dry-run-result .local/setup-dry-run.json
 ```
 
-When you configure a repository using Interactive Setup (`sciflow-cicd`), your selections are automatically assembled and saved to `.local/setup-policy.json`. This Policy document can be reviewed, version-controlled, or reapplied repeatedly in Headless Mode.
+Store your Policy document at `.local/setup-policy.json` (or under version control) so it can be reviewed, inspected with `sciflow-cicd dry-run`, and reapplied repeatedly in **Declarative Setup**.
 
 ### Direct script invocation
 
@@ -42,8 +42,8 @@ Alternatively, you can query repository Inventory and execute Policy commands us
 
 ```bash
 python3 scripts/setup_github_repo.py --repo OWNER/REPO inventory
-python3 scripts/setup_github_repo.py --repo OWNER/REPO policy --file examples/setup-policy.json
-python3 scripts/setup_github_repo.py --repo OWNER/REPO policy --file examples/setup-policy.json --apply
+python3 scripts/setup_github_repo.py --repo OWNER/REPO policy --file examples/setup-policy.json > .local/setup-dry-run.json
+python3 scripts/setup_github_repo.py --repo OWNER/REPO policy --file examples/setup-policy.json --apply --dry-run-result .local/setup-dry-run.json
 ```
 
 The policy command reads and calculates changes for every selected stage before the first write. Dry-Run is the default when using the script. It never rolls back successful writes after a later API failure; resolve the error and rerun. A repeat apply should have an empty `changes` array. A blocked or unverified outcome exits with code 2. File sources are resolved relative to the policy file when used through this CLI.
@@ -62,7 +62,7 @@ The policy command reads and calculates changes for every selected stage before 
 | `workflows` | `workflows`: nonempty list of workflow objects | Stages caller-selected versioned workflow templates (`pr-ci`, `profile-ci`, `dependency-review`, or `container-publish`) in a single draft pull request on a dedicated branch (`codex/workflows-*`). Workload jobs default `runs_on: self-hosted` (or a list of runner labels) with an option to select hosted `ubuntu-24.04`. Control jobs (`detect-changes`, `status-check`) and fixed governance workflows remain isolated on `ubuntu-24.04`. Injects a Fork Execution Guard on public repositories targeting `self-hosted` runners on pull requests. Supports CI profiles (`python` and `cmake-mpi`) with concurrency controls (`cancel-in-progress: true`), profile-specific options, and a stable status check reporting anchor (`status-check`) that never hangs in pending when jobs, matrices, or paths are skipped. Replaces the deprecated `ci-profile` stage. Verifies pinned action commit existence and guards against workflow drift. See [Scientific CI profiles](scientific-ci-profiles.md) and [Versioned workflow installation](workflows.md). |
 | `ci-profile` | *Deprecated / Removed* | Removed in favor of the unified `workflows` stage. Existing configurations must declare CI profile workflows using `template: "profile-ci"` within the `workflows` stage. Legacy option aliases (`options`, `pip_cache`, `git_lfs`) have also been removed. |
 | `agent-skills` | `bundle`: `mattpocock` | Policy version 2 only. Copies the repository-pinned Matt Pocock skill snapshot as inert files under `.agents/skills/` and stages them with selected workflows in the same Setup Pull Request. The target manifest records source commit and file hashes; repeat apply converges, upgrades replace only files matching the prior manifest, and diverged files block staging. |
-| `review` | Legacy / no-op | Policy version 2 only. Formerly staged in-repo review workflow; superseded per Issue #50 as Advisory Review runs exclusively via external systemd OCR runner (`sciflow-cicd ocr`). Silently ignored during policy assembly and staging. See the [Advisory Review guide](advisory-review.md). |
+| `review` | Legacy / no-op | Policy version 2 only. Formerly staged in-repo review workflow; superseded per Issue #50 as Advisory Review runs exclusively via external systemd OCR runner (`sciflow-cicd ocr`). Silently ignored during policy validation and staging. See the [Advisory Review guide](advisory-review.md). |
 | `issue-state-gate` | `name` only | Optional in Policy versions 1 and 2. Stages the trusted Issue State Gate, issue close/reopen refresh, and reconciliation workflows together in the unified draft Setup Pull Request. It then requires pull requests and the exact `Issue State Gate` check on `main`, with zero required reviews and no branch synchronization requirement, after a successful check run proves the source. Apply may report pending until the Setup Pull Request is merged and successful check evidence is observable. See [proportional security and controls](proportional-security-and-controls.md#62-optional-issue-state-gate) for recovery. |
 | `gates` | `evidence_pr`: int, `reviewer`: string, `checks`: dict or list; optional `ruleset_name`: string (default `code-review`) | Creates or updates a branch ruleset protecting the default branch after verifying an open evidence PR, reviewer approval on the current PR head, active installed workflows, and successful workflow check runs pinned by GitHub App ID. Deferred when dependent on newly staged CI. |
 
@@ -194,20 +194,19 @@ References: [repository settings](https://docs.github.com/en/rest/repos/repos), 
 
 ## Client contract migration for the scientific setup core
 
-The supported repository setup entry point is `sciflow-cicd`. Run it without a
-subcommand for Interactive Setup. Use `sciflow-cicd dry-run --policy PATH` to inspect
+The supported repository setup entry point is `sciflow-cicd` (run `sciflow-cicd --help` to list subcommands). Use `sciflow-cicd dry-run --policy PATH` to inspect
 Inventory and every selected change, save its JSON output, then run
-`sciflow-cicd apply --policy PATH --dry-run-result DRY_RUN_JSON` to apply the Policy. Both Headless Mode commands accept `--repo OWNER/REPO` to
-override the Policy target. Interactive Setup writes a version 2 Policy.
+`sciflow-cicd apply --policy PATH --dry-run-result DRY_RUN_JSON` to apply the Policy. Both **Declarative Setup** commands accept `--repo OWNER/REPO` to
+override the Policy target. Both Policy version 1 and Policy version 2 documents are accepted.
 
 ### Commands and workflows
 
 | Earlier entry point or workflow | Current path |
 | --- | --- |
-| `sciflow-cicd` Interactive Setup | Retained. Its selections use the same Policy and Dry-Run core as Headless Mode. |
+| `sciflow-cicd` (bare) / `sciflow-cicd setup` | Bare `sciflow-cicd` prints usage help and exits `0`; legacy interactive prompts and `sciflow-cicd setup` are discontinued in favor of **Declarative Setup** (`dry-run` and `apply`). |
 | `sciflow-cicd apply --policy PATH` | Now requires `--dry-run-result DRY_RUN_JSON`, a saved `sciflow-cicd dry-run` result for the same Policy and repository. The former `--plan` spelling remains a hidden compatibility alias. Apply blocks before writes if the inspected change set is stale or any selected preflight is blocked. Generate a fresh Dry-Run for each retry. |
 | `sciflow-cicd verify-release` | Retained for Release Candidate evidence; it does not perform repository setup. |
-| `scripts/setup_github_repo.py ... inventory` and `... policy --file PATH [--apply]` | Retained as direct compatibility commands. Direct Policy apply now requires `--dry-run-result DRY_RUN_JSON` from its read-only Policy command or `sciflow-cicd dry-run`, and uses the same Headless Mode validation and stale-state guard. The former `--plan` spelling remains a hidden compatibility alias. New setup instructions use `sciflow-cicd` for Interactive Setup and Headless Mode. |
+| `scripts/setup_github_repo.py ... inventory` and `... policy --file PATH [--apply]` | Retained as direct compatibility commands. Direct Policy apply now requires `--dry-run-result DRY_RUN_JSON` from its read-only Policy command or `sciflow-cicd dry-run`, and uses the same **Declarative Setup** validation and stale-state guard. The former `--plan` spelling remains a hidden compatibility alias. New setup instructions use `sciflow-cicd` (`dry-run` and `apply`) for **Declarative Setup**. |
 | `scripts/configure_github_repo.py` resource commands | Retained for a single resource and for the read-only policy drift audit. They do not replace the complete `sciflow-cicd` Dry-Run. |
 | `scripts/install_github_workflows.py` | Retained for standalone workflow installation. For a combined Policy, select `workflows` so selected files share one Setup Pull Request. |
 | `scripts/setup_repository_content.py`, `scripts/setup_github_projects.py`, and `scripts/publish_github_wiki.py` | Retained for their standalone resource workflows. Projects V2 and Wiki page publication are outside the P0 Policy core. |

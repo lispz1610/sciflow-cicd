@@ -2,22 +2,16 @@
 
 Covers:
 - Clean execution and audit of install.sh in fresh isolated environments (tempdir, PATH check, symlinks).
-- Interactive configuration end-to-end against a clean repository:
-  - Standard input simulation through public CLI entrypoints.
-  - Repository validation and verification.
-  - State detection identifying no existing configuration.
-  - Questionnaire stage selections.
-  - Policy assembly and persistence to .local/setup-policy.json.
-  - Dry-run preview calculation without pre-emptive writes.
-  - User confirmation and apply execution.
-- Re-running interactive configuration against the configured repository:
-  - State detection detecting existing setup.
-  - Resumption mode pre-selecting detected defaults.
-  - Dry-run calculation detecting convergence (zero planned changes).
-  - No unexpected writes or modifications.
+- Declarative Setup end-to-end through the public CLI entrypoint:
+  - Read-only `sciflow-cicd dry-run --policy ...` inspection with zero API writes.
+  - Drift-checked `sciflow-cicd apply --policy ... --dry-run-result ...` execution and Setup PR staging.
+  - Repeat `dry-run` -> `apply` convergence (`status: "no-op"`, `changes: []`, zero API writes).
+  - CAS drift protection exiting `2` without mutating drifted files.
+  - Invalid inputs, missing token, and unaccepted plans exiting `1`.
 - Verifying complete test suite execution with no regressions.
 """
 
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -28,7 +22,6 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.parse import unquote
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -44,8 +37,7 @@ INSTALL_SH = ROOT_DIR / "install.sh"
 SCIFLOW_CICD_ENTRY = ROOT_DIR / "sciflow-cicd"
 
 from api_test_support import CleanRepoApi
-from scripts.cli import run_interactive, main as cli_main
-from scripts.interactive import Session, has_existing_configuration
+from scripts.cli import main as cli_main
 
 
 class TestInstallerScriptAudit(unittest.TestCase):
@@ -167,362 +159,216 @@ class TestInstallerScriptAudit(unittest.TestCase):
             self.assertIn("installed successfully", proc2.stdout)
 
 
-class TestCleanRepositoryInteractiveEndToEnd(unittest.TestCase):
-    """End-to-end interactive configuration tests against a clean repository."""
+class TestDeclarativeSetupEndToEnd(unittest.TestCase):
+    """End-to-end Declarative Setup CLI tests against a clean repository."""
 
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
-        self.policy_file = Path(self.temp_dir) / ".local" / "setup-policy.json"
+        self.policy_file = Path(self.temp_dir) / "setup-policy.json"
+        self.dry_run_file = Path(self.temp_dir) / "dry-run.json"
         self.api = CleanRepoApi(repo_name="acme/project")
 
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_clean_repo_interactive_workflow_apply_and_verify(self):
-        """End-to-end user journey: repo validation -> clean state detection -> stage selection -> policy assembly -> dry-run -> confirm -> apply."""
-        # Simulated user inputs:
-        # 1. Target repository: acme/project
-        # 2. 1-click prompt: c (customize)
-        # 3. Customization menu: 1 (features)
-        # 4. Features selection: 1 (Issues)
-        # 5. Customization menu: 6 (Review & Proceed to Dry-Run)
-        # 6. Apply confirmation: y (confirm)
-        user_inputs = "acme/project\nc\n1\n1\n6\ny\n"
-        in_stream = io.StringIO(user_inputs)
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
+    def _run_cli(self, argv, api=None):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        target_api = self.api if api is None else api
+        with patch("scripts.headless.GitHubApi", return_value=target_api), \
+             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}), \
+             redirect_stdout(stdout), redirect_stderr(stderr):
+            exit_code = cli_main(argv)
+        return exit_code, stdout.getvalue(), stderr.getvalue()
 
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=in_stream,
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
+    def test_clean_repo_dry_run_apply_and_noop_convergence(self):
+        """sciflow-cicd dry-run -> apply --dry-run-result -> repeat no-op convergence."""
+        policy = {
+            "version": 2,
+            "repository": "acme/project",
+            "stages": [
+                {"name": "features", "enable": ["issues"]},
+                {"name": "security", "enable": ["vulnerability-alerts", "automated-security-fixes"]},
+            ],
+        }
+        self.policy_file.write_text(json.dumps(policy, indent=2), encoding="utf-8")
 
-        self.assertEqual(exit_code, 0, f"Interactive session failed. stderr: {err_stream.getvalue()}")
+        # 1. Read-only Dry-Run
+        dr_code, dr_out, dr_err = self._run_cli(["dry-run", "--policy", str(self.policy_file)])
+        self.assertEqual(dr_code, 0, dr_err)
+        self.assertEqual(self.api.writes, [])
+        dry_run = json.loads(dr_out)
+        self.assertEqual(dry_run["mode"], "dry-run")
+        self.assertEqual(dry_run["repository"], "acme/project")
+        self.assertTrue(dry_run["policy_sha256"])
+        self.assertTrue(all(c["status"] == "planned" for c in dry_run["changes"]))
+        self.dry_run_file.write_text(dr_out, encoding="utf-8")
 
-        output = out_stream.getvalue()
-        # 1. Repository validation
-        self.assertIn("Repository 'acme/project' verified successfully.", output)
-
-        # 2. State detection: clean repository
-        self.assertIn("No previous configuration detected. Starting fresh setup.", output)
-
-        # 3. Policy assembled and persisted
-        self.assertIn("Policy file successfully written to", output)
-        self.assertTrue(self.policy_file.exists(), "Policy file must be created at .local/setup-policy.json")
-        policy = json.loads(self.policy_file.read_text(encoding="utf-8"))
-        self.assertEqual(policy["version"], 2)
-        self.assertEqual(policy["repository"], "acme/project")
-        stage_names = [s["name"] for s in policy["stages"]]
-        self.assertIn("features", stage_names)
-        self.assertIn("security", stage_names)
-
-        # 4. Dry-run preview
-        self.assertIn("Dry-Run Summary", output)
-        self.assertIn("features", output)
-        self.assertIn("security", output)
-
-        # 5. User confirmation & apply
-        self.assertIn("Apply these changes?", output)
-        self.assertIn("Apply Summary:", output)
-        self.assertIn("Verified", output)
-        self.assertIn("verified", output.lower())
-
-        # 6. Writes executed against API
-        self.assertTrue(len(self.api.writes) >= 3)
+        # 2. Apply with accepted Dry-Run result
+        ap_code, ap_out, ap_err = self._run_cli(
+            ["apply", "--policy", str(self.policy_file), "--dry-run-result", str(self.dry_run_file)]
+        )
+        self.assertEqual(ap_code, 0, ap_err)
+        applied = json.loads(ap_out)
+        self.assertEqual(applied["mode"], "apply")
+        self.assertTrue(all(c["status"] == "verified" for c in applied["changes"]))
         self.assertTrue(self.api.repo.get("has_issues"))
         self.assertTrue(self.api.features.get("vulnerability-alerts"))
         self.assertTrue(self.api.features.get("automated-security-fixes"))
+        writes_after_apply = len(self.api.writes)
+        self.assertGreaterEqual(writes_after_apply, 3)
 
-    def test_clean_repo_interactive_workflow_with_workflows_and_gates(self):
-        """Interactive setup session configuring workflows and gates stages applies and verifies cleanly."""
-        # Simulated user inputs:
-        # 1. Target repository: acme/project
-        # 2. 1-click prompt: c (customize)
-        # 3. Menu: 4 (Workflows & CI)
-        # Runner default self-hosted: Yes (\n)
-        # Runner labels: self-hosted (\n)
-        # Workflows selection: 1 (Standard PR CI)
-        # Commands: default (\n)
-        # Triggers: default (\n)
-        # Paths: default (\n)
-        # Override runner: default No (\n)
-        # 4. Menu: 5 (Governance / Ruleset Gates)
-        # Gates confirm: y
-        # Evidence PR: 7
-        # Reviewer: reviewer
-        # Check name: ci-check
-        # 5. Menu: 6 (Review & Proceed to Dry-Run)
-        # 6. Apply confirm: y
-        user_inputs = "acme/project\nc\n4\ny\n\n\n1\n\n\n\n\n5\ny\n7\nreviewer\nci-check\n6\ny\n"
-        in_stream = io.StringIO(user_inputs)
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
+        # 3. Repeat Dry-Run -> Apply converges to no-op with zero new writes
+        dr2_code, dr2_out, dr2_err = self._run_cli(["dry-run", "--policy", str(self.policy_file)])
+        self.assertEqual(dr2_code, 0, dr2_err)
+        dry_run2 = json.loads(dr2_out)
+        self.assertEqual(dry_run2["changes"], [])
+        self.dry_run_file.write_text(dr2_out, encoding="utf-8")
 
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=in_stream,
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
+        ap2_code, ap2_out, ap2_err = self._run_cli(
+            ["apply", "--policy", str(self.policy_file), "--dry-run-result", str(self.dry_run_file)]
+        )
+        self.assertEqual(ap2_code, 0, ap2_err)
+        converged = json.loads(ap2_out)
+        self.assertEqual(converged["status"], "no-op")
+        self.assertEqual(converged["changes"], [])
+        self.assertEqual(len(self.api.writes), writes_after_apply)
 
-        self.assertEqual(exit_code, 0, f"Interactive session failed: {err_stream.getvalue()}")
-        output = out_stream.getvalue()
+    def test_clean_repo_declarative_workflows_and_gates_stage_setup_pr(self):
+        """Declarative workflows + gates stage stages a draft Setup PR while keeping gate pending."""
+        policy = {
+            "version": 2,
+            "repository": "acme/project",
+            "stages": [
+                {
+                    "name": "workflows",
+                    "workflows": [{
+                        "template": "pr-ci",
+                        "template_version": 1,
+                        "filename": "ci.yml",
+                        "triggers": ["pull_request"],
+                        "checkout_sha": "11bd71901bbe5b1630ceea73d27597364c9af683",
+                        "runs_on": "self-hosted",
+                        "commands": ["python3 -m unittest discover -s tests -p 'test_*.py'"],
+                    }],
+                },
+                {
+                    "name": "gates",
+                    "ruleset_name": "quality-gate",
+                    "evidence_pr": 7,
+                    "reviewer": "reviewer",
+                    "checks": {"ci-check": ".github/workflows/ci.yml"},
+                },
+            ],
+        }
+        self.policy_file.write_text(json.dumps(policy, indent=2), encoding="utf-8")
 
-        # Repository verified
-        self.assertIn("Repository 'acme/project' verified successfully.", output)
+        dr_code, dr_out, dr_err = self._run_cli(["dry-run", "--policy", str(self.policy_file)])
+        self.assertEqual(dr_code, 0, dr_err)
+        self.assertEqual(self.api.writes, [])
+        dry_run = json.loads(dr_out)
+        self.assertEqual({c["stage"] for c in dry_run["changes"]}, {"workflows", "gates"})
+        self.dry_run_file.write_text(dr_out, encoding="utf-8")
 
-        # Policy was assembled and persisted with workflows and gates stages
-        self.assertTrue(self.policy_file.exists())
-        policy = json.loads(self.policy_file.read_text(encoding="utf-8"))
-        self.assertEqual(policy["repository"], "acme/project")
-        stage_names = [s["name"] for s in policy["stages"]]
-        self.assertIn("workflows", stage_names)
-        self.assertIn("gates", stage_names)
-
-        # Dry-run summary contains both stages
-        self.assertIn("Dry-Run Summary", output)
-        self.assertIn("Stage: workflows", output)
-        self.assertIn("Stage: gates", output)
-
-        # Direct settings apply; the gate waits for the Setup Pull Request and CI evidence.
-        self.assertIn("Apply Summary:", output)
-        self.assertIn("Pending:", output)
-        self.assertIn("successful CI checks", output)
+        ap_code, ap_out, ap_err = self._run_cli(
+            ["apply", "--policy", str(self.policy_file), "--dry-run-result", str(self.dry_run_file)]
+        )
+        self.assertEqual(ap_code, 0, ap_err)
+        applied = json.loads(ap_out)
+        self.assertEqual(applied["setup_pull_request"], "https://github.com/acme/project/pull/1")
         self.assertFalse(any(w[0] == "POST" and "rulesets" in w[1] for w in self.api.writes))
-        self.assertIn("Verified direct settings are complete; pending work still needs owner action.", output)
-        self.assertIn("Setup Pull Request: https://github.com/acme/project/pull/1", output)
         self.assertTrue(any("workflows" in w[1] for w in self.api.writes))
 
-    def test_clean_repo_interactive_workflow_rejection_at_confirmation(self):
-        """User rejects apply confirmation: policy is persisted for headless reuse, but no changes applied."""
-        # Simulated user inputs:
-        # 1. Target repository: acme/project
-        # 2. 1-click prompt: c (customize)
-        # 3. Customization menu: 1 (features)
-        # 4. Features selection: 1 (Issues)
-        # 5. Customization menu: 6 (Review & Proceed to Dry-Run)
-        # 6. Apply confirmation: n (Rejection!)
-        user_inputs = "acme/project\nc\n1\n1\n6\nn\n"
-        in_stream = io.StringIO(user_inputs)
-        out_stream = io.StringIO()
+    def test_cas_drift_detection_exits_two_without_modifying_files(self):
+        """Concurrent upstream file modification between dry-run and apply fails CAS check with exit 2."""
+        class DriftingWorkflowApi(CleanRepoApi):
+            def __init__(self):
+                super().__init__(repo_name="acme/project")
+                self.default_ci_sha = "b" * 40
+                self.workflow_files[("master", ".github/workflows/ci.yml")] = (
+                    b"# sciflow-cicd workflow-template=pr-ci version=1\n# existing workflow\n"
+                )
+
+            def request(self, method, path, payload=None):
+                base = "/repos/" + self.repo_name
+                if method == "GET" and path.startswith(base + "/contents/.github/workflows/"):
+                    status, body = super().request(method, path, payload)
+                    if status == 200 and isinstance(body, dict) and "?ref=master" in path:
+                        body = dict(body, sha=self.default_ci_sha)
+                    return status, body
+                return super().request(method, path, payload)
+
+        api = DriftingWorkflowApi()
+        policy = {
+            "version": 2,
+            "repository": "acme/project",
+            "stages": [{
+                "name": "workflows",
+                "workflows": [{
+                    "template": "pr-ci",
+                    "template_version": 1,
+                    "filename": "ci.yml",
+                    "triggers": ["pull_request"],
+                    "checkout_sha": "11bd71901bbe5b1630ceea73d27597364c9af683",
+                    "expected_sha": "b" * 40,
+                    "commands": ["pytest -q"],
+                }],
+            }],
+        }
+        self.policy_file.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+
+        dr_code, dr_out, dr_err = self._run_cli(["dry-run", "--policy", str(self.policy_file)], api=api)
+        self.assertEqual(dr_code, 0, dr_err)
+        self.dry_run_file.write_text(dr_out, encoding="utf-8")
+
+        # Simulate upstream change on default branch before apply
+        api.default_ci_sha = "c" * 40
+        ap_code, ap_out, _ = self._run_cli(
+            ["apply", "--policy", str(self.policy_file), "--dry-run-result", str(self.dry_run_file)],
+            api=api,
+        )
+        self.assertEqual(ap_code, 2)
+        applied = json.loads(ap_out)
+        self.assertTrue(
+            any(
+                c.get("status") == "blocked" and "managed workflow drift" in c.get("reason", "")
+                for c in applied["changes"]
+            )
+        )
+        self.assertFalse(any(m == "PUT" and ".github/workflows/ci.yml" in p for m, p, _ in api.writes))
+
+    def test_invalid_inputs_and_missing_token_exit_one(self):
+        """Missing token, invalid repository/schema, and missing --dry-run-result exit 1 with no writes."""
+        policy = {
+            "version": 2,
+            "repository": "acme/project",
+            "stages": [{"name": "features", "enable": ["issues"]}],
+        }
+        self.policy_file.write_text(json.dumps(policy), encoding="utf-8")
+
+        # 1. Missing GITHUB_TOKEN
         err_stream = io.StringIO()
+        with patch.dict(os.environ, {}, clear=True), redirect_stderr(err_stream):
+            code = cli_main(["dry-run", "--policy", str(self.policy_file)])
+        self.assertEqual(code, 1)
+        self.assertIn("GITHUB_TOKEN environment variable is required", err_stream.getvalue())
 
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=in_stream,
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
-
-        self.assertEqual(exit_code, 0)
-        output = out_stream.getvalue()
-
-        # Policy was persisted
-        self.assertTrue(self.policy_file.exists())
-
-        # Dry-run was shown
-        self.assertIn("Dry-Run Summary", output)
-
-        # Cancelled notice
-        self.assertIn("cancelled", output.lower())
-        self.assertIn("No changes were applied", output)
-
-        # ZERO writes performed
-        self.assertEqual(self.api.writes, [])
-        self.assertFalse(self.api.repo.get("has_issues"))
-        self.assertFalse(self.api.features.get("vulnerability-alerts"))
-
-    def test_clean_repo_interactive_reprompt_on_invalid_repository_name(self):
-        """Entering invalid repository format prompts descriptive error and reprompts until valid."""
-        user_inputs = "invalid-name\nacme/project\nc\n1\n1\n6\ny\n"
-        in_stream = io.StringIO(user_inputs)
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
-
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=in_stream,
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
-
-        self.assertEqual(exit_code, 0)
-        output = out_stream.getvalue()
-        self.assertIn("Invalid repository format 'invalid-name'", output)
-        self.assertIn("Repository 'acme/project' verified successfully.", output)
-        self.assertTrue(len(self.api.writes) >= 3)
-
-    def test_clean_repo_interactive_missing_token_reports_error(self):
-        """Missing GITHUB_TOKEN environment variable exits 1 with actionable error."""
-        in_stream = io.StringIO("acme/project\n")
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
-
-        with patch.dict(os.environ, {}, clear=True):
-            exit_code = run_interactive(
-                in_stream=in_stream,
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
-
-        self.assertEqual(exit_code, 1)
-        err = err_stream.getvalue()
-        self.assertIn("GITHUB_TOKEN environment variable is required", err)
-
-
-class TestReconfiguredRepositoryResumeConvergence(unittest.TestCase):
-    """Tests for re-running interactive setup against configured repositories: resume mode, defaults, and convergence."""
-
-    def setUp(self):
-        self.temp_dir = tempfile.mkdtemp()
-        self.policy_file = Path(self.temp_dir) / ".local" / "setup-policy.json"
-        self.api = CleanRepoApi(repo_name="acme/project")
-
-    def tearDown(self):
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_rerun_interactive_detects_existing_setup_resumes_and_converges(self):
-        """Re-running against configured repo detects setup, pre-fills defaults, computes dry-run with 0 changes, and converges without writes."""
-        # Step 1: Initial run against clean repository
-        run1_inputs = "acme/project\nc\n1\n1\n6\ny\n"
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code1 = run_interactive(
-                in_stream=io.StringIO(run1_inputs),
-                out_stream=io.StringIO(),
-                err_stream=io.StringIO(),
-            )
-        self.assertEqual(exit_code1, 0)
-        writes_after_run1 = len(self.api.writes)
-        self.assertTrue(writes_after_run1 >= 3)
-        self.assertTrue(self.api.repo.get("has_issues"))
-        self.assertTrue(self.api.features.get("vulnerability-alerts"))
-        self.assertTrue(self.api.features.get("automated-security-fixes"))
-
-        # Step 2: Re-run against configured repository
-        # Simulated user inputs:
-        # 1. Target repository: acme/project
-        # 2. Resume choice: 1 (Resume existing setup)
-        # 3. 1-click prompt: c (customize)
-        # 4. Customization menu: 1 (features)
-        # 5. Features prompt: Enter (accept pre-selected default [1: Issues])
-        # 6. Customization menu: 3 (security)
-        # 7. Actions permissions: Enter (accept default n)
-        # 8. Security prompt: Enter (accept pre-selected default [1: Vulnerability alerts])
-        # 9. Customization menu: 6 (Review & Proceed to Dry-Run)
-        # Because convergence is achieved (0 planned changes), no apply confirmation is prompted!
-        run2_inputs = "acme/project\n1\nc\n1\n\n3\n\n\n\n6\n"
-        out_stream2 = io.StringIO()
-        err_stream2 = io.StringIO()
-
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code2 = run_interactive(
-                in_stream=io.StringIO(run2_inputs),
-                out_stream=out_stream2,
-                err_stream=err_stream2,
-            )
-
-        self.assertEqual(exit_code2, 0, f"Re-run failed. stderr: {err_stream2.getvalue()}")
-
-        output2 = out_stream2.getvalue()
-
-        # 1. Detected existing configuration
-        self.assertIn("Existing repository configuration detected. How would you like to proceed?", output2)
-        self.assertIn("Detected Repository Configuration:", output2)
-        self.assertIn("Issues: Enabled", output2)
-        self.assertIn("Vulnerability Alerts: Enabled", output2)
-
-        # 2. Resume mode confirmation
-        self.assertIn("Resuming setup with detected configuration as defaults.", output2)
-
-        # 3. Verification of pre-selected defaults in questionnaires
-        self.assertIn("[x] 1. Issues", output2)
-        self.assertIn("[x] 1. Vulnerability alerts", output2)
-
-        # 4. Dry-run calculation detects convergence
-        self.assertIn("Dry-Run Summary", output2)
-        self.assertIn("No changes needed. Repository is already in the desired state.", output2)
-        self.assertIn("Repository is already configured as declared. No changes to apply.", output2)
-
-        # 5. Convergence: ZERO new writes executed!
-        new_writes = len(self.api.writes) - writes_after_run1
-        self.assertEqual(new_writes, 0, f"Expected 0 writes on converged re-run, but got {new_writes}")
-
-    def test_rerun_interactive_scratch_mode_clears_defaults(self):
-        """When existing configuration is detected, choosing start from scratch clears defaults."""
-        # Pre-configure the repository state
-        self.api.repo["has_issues"] = True
-        self.api.features["vulnerability-alerts"] = True
-
-        # User inputs:
-        # 1. Target repository: acme/project
-        # 2. Resume choice: 2 (Start from scratch)
-        # 3. 1-click prompt: c (customize)
-        # 4. Customization menu: 7 (Cancel)
-        user_inputs = "acme/project\n2\nc\n7\n"
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
-
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=io.StringIO(user_inputs),
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
-
-        self.assertEqual(exit_code, 0)
-        output = out_stream.getvalue()
-        self.assertIn("Starting setup from scratch with cleared defaults.", output)
-        self.assertIn("Setup cancelled.", output)
+        # 2. Invalid repository format in Policy
+        bad_repo_policy = Path(self.temp_dir) / "bad-repo.json"
+        bad_repo_policy.write_text(
+            json.dumps({"version": 2, "repository": "invalid-name", "stages": [{"name": "features", "enable": ["issues"]}]}),
+            encoding="utf-8",
+        )
+        bad_code, _, bad_err = self._run_cli(["dry-run", "--policy", str(bad_repo_policy)])
+        self.assertEqual(bad_code, 1)
+        self.assertIn("repository must be OWNER/REPO", bad_err)
         self.assertEqual(self.api.writes, [])
 
-    def test_rerun_interactive_resume_mode_with_incremental_change(self):
-        """In resume mode, user can incrementally add a new stage and apply only the incremental change."""
-        # Initial state: Issues enabled
-        self.api.repo["has_issues"] = True
-
-        # User chooses resume (1), then customize (c), then features (1) -> selects "1, 2" (Issues, Wiki), then proceed to dry-run (6), then confirms apply (y)
-        # 1. repo: acme/project
-        # 2. resume: 1
-        # 3. 1-click prompt: c (customize)
-        # 4. menu: 1 (features)
-        # 5. features: 1, 2 (Issues, Wiki)
-        # 6. menu: 6 (Review & Proceed to Dry-Run)
-        # 7. apply confirm: y
-        user_inputs = "acme/project\n1\nc\n1\n1, 2\n6\ny\n"
-        out_stream = io.StringIO()
-        err_stream = io.StringIO()
-
-        with patch("scripts.interactive.GitHubApi", return_value=self.api), \
-             patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", self.policy_file), \
-             patch.dict(os.environ, {"GITHUB_TOKEN": "audit-test-token"}):
-            exit_code = run_interactive(
-                in_stream=io.StringIO(user_inputs),
-                out_stream=out_stream,
-                err_stream=err_stream,
-            )
-
-        self.assertEqual(exit_code, 0)
-        output = out_stream.getvalue()
-        self.assertIn("Dry-Run Summary", output)
-        self.assertIn("Apply Summary", output)
-        self.assertTrue(self.api.repo.get("has_wiki"))
-        self.assertTrue(self.api.repo.get("has_issues"))
+        # 3. apply without --dry-run-result
+        missing_plan_code, _, missing_plan_err = self._run_cli(["apply", "--policy", str(self.policy_file)])
+        self.assertEqual(missing_plan_code, 1)
+        self.assertIn("--dry-run-result", missing_plan_err)
+        self.assertEqual(self.api.writes, [])
 
 
 class TestFullTestSuiteRegression(unittest.TestCase):

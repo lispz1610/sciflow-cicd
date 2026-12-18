@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.cli import main, run_interactive
+from scripts.cli import main
 from configure_github_repo import ApiError
 from api_test_support import CleanRepoApi, InventoryApi
 
@@ -181,37 +181,34 @@ class ClientSettingsContractTests(unittest.TestCase):
                 self.assertEqual(repeated["status"], "no-op")
                 self.assertEqual(api.writes, [])
 
-    def test_interactive_actions_and_security_selection_matches_headless_dry_run(self):
+    def test_declarative_actions_and_security_dry_run_reports_planned_changes(self):
         api = CleanRepoApi()
         api.workflow = {"default_workflow_permissions": "write", "can_approve_pull_request_reviews": True}
         with tempfile.TemporaryDirectory() as directory:
             policy_path = Path(directory) / "policy.json"
-            interactive_output = io.StringIO()
-            with patch("scripts.interactive.GitHubApi", return_value=api), \
-                 patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", policy_path), \
-                 patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
-                code = run_interactive(
-                    in_stream=io.StringIO("acme/project\nnone\nn\ny\n3\nn\nn\nn\nn\nn\n"),
-                    out_stream=interactive_output,
-                    err_stream=io.StringIO(),
-                    questionnaire=True,
-                )
-            self.assertEqual(code, 0, interactive_output.getvalue())
-            self.assertEqual(api.writes, [])
-            self.assertTrue(policy_path.exists(), interactive_output.getvalue())
-            self.assertEqual(json.loads(policy_path.read_text())["stages"], [
-                {"name": "features", "enable": [], "disable": ["issues", "wiki", "projects"]},
-                {"name": "actions"},
-                {"name": "security", "enable": ["secret-scanning"]},
-            ])
+            policy_path.write_text(json.dumps({
+                "version": 2,
+                "repository": "acme/project",
+                "stages": [
+                    {"name": "features", "enable": [], "disable": ["issues", "wiki", "projects"]},
+                    {"name": "actions"},
+                    {"name": "security", "enable": ["secret-scanning"]},
+                ],
+            }))
             output = io.StringIO()
             with patch("scripts.headless.GitHubApi", return_value=api), \
                  patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}), \
                  contextlib.redirect_stdout(output):
                 code = main(["dry-run", "--policy", str(policy_path)])
             self.assertEqual(code, 0, output.getvalue())
-            for item in json.loads(output.getvalue())["changes"]:
-                self.assertIn(f'{item["operation"]} {item["path"]}', interactive_output.getvalue())
+            result = json.loads(output.getvalue())
+            self.assertEqual(
+                {(item["operation"], item["path"]) for item in result["changes"]},
+                {
+                    ("PUT", "/repos/acme/project/actions/permissions/workflow"),
+                    ("PATCH", "/repos/acme/project"),
+                },
+            )
             self.assertEqual(api.writes, [])
 
 

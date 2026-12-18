@@ -1,6 +1,5 @@
 """Regression tests for P2 workflow/prompt/dependabot/inventory deduplication."""
 
-import base64
 import json
 import sys
 import unittest
@@ -15,7 +14,7 @@ for _path in (str(ROOT_DIR), str(SCRIPTS_DIR)):
 
 from scripts import dependabot_generator, install_github_workflows, repository_capabilities
 from scripts.dependabot_generator import render_dependabot_config, validate_dependabot_stage
-from scripts.install_github_workflows import LEGACY_MARKER, MARKER, _glob_to_regex, match_path_patterns
+from scripts.install_github_workflows import _glob_to_regex, match_path_patterns
 
 
 class PathMatchingParityTests(unittest.TestCase):
@@ -52,27 +51,6 @@ class PathMatchingParityTests(unittest.TestCase):
         self.assertTrue(_glob_to_regex("src/**/*.py").match("src/b.py"))
         self.assertFalse(_glob_to_regex("src/**/*.py").match("src/a/b.c"))
         self.assertTrue(_glob_to_regex("src/?.py").match("src/a.py"))
-
-
-class ExpectedShaHelperTests(unittest.TestCase):
-    def test_helper_recognizes_current_and_legacy_managed_markers(self):
-        from scripts.interactive_workflows_rulesets import managed_workflow_expected_sha
-
-        def response(content, sha):
-            encoded = base64.b64encode(content.encode()).decode()
-            return (200, {"type": "file", "encoding": "base64", "content": encoded, "sha": sha})
-
-        api = MagicMock()
-        marker_sha = "a" * 40
-        legacy_sha = "b" * 40
-        api.request.side_effect = [
-            response(MARKER + "profile-ci version=1\n", marker_sha),
-            response(LEGACY_MARKER + "profile-ci version=1\n", legacy_sha),
-            response("# unmanaged\n", "c" * 40),
-        ]
-        self.assertEqual(managed_workflow_expected_sha(api, "acme/project", "a.yml", "main"), marker_sha)
-        self.assertEqual(managed_workflow_expected_sha(api, "acme/project", "b.yml", "main"), legacy_sha)
-        self.assertIsNone(managed_workflow_expected_sha(api, "acme/project", "c.yml", "main"))
 
 
 class InventorySinglePassTests(unittest.TestCase):
@@ -115,8 +93,8 @@ class DependabotGroupsTests(unittest.TestCase):
 
 
 class SharedRunnerAndCheckSpecTests(unittest.TestCase):
-    def test_check_spec_parsing_is_shared_between_prompts_and_setup(self):
-        from scripts import interactive_workflows_rulesets, setup_github_repo
+    def test_check_spec_parsing_is_shared_with_setup_gate_checks(self):
+        from scripts import setup_github_repo
         from scripts.workflow_defaults import parse_check_spec
 
         specs = [
@@ -128,19 +106,8 @@ class SharedRunnerAndCheckSpecTests(unittest.TestCase):
         for spec in specs:
             with self.subTest(spec=spec):
                 expected = parse_check_spec(spec)
-                self.assertEqual(interactive_workflows_rulesets.parse_check_spec(spec), expected)
                 self.assertEqual(
                     setup_github_repo._gate_checks({"checks": [spec]}), expected)
-
-    def test_runner_target_helpers(self):
-        from scripts.workflow_defaults import normalize_runner_labels, resolve_runner_target
-
-        self.assertEqual(
-            normalize_runner_labels("self-hosted, gpu", default="self-hosted"),
-            ["self-hosted", "gpu"])
-        self.assertEqual(normalize_runner_labels(""), "self-hosted")
-        self.assertEqual(resolve_runner_target("global", None), "global")
-        self.assertEqual(resolve_runner_target("global", "override"), "override")
 
     def test_hosted_runner_default_matches_canonical_glossary(self):
         from scripts.workflow_defaults import DEFAULT_HOSTED_RUNNER

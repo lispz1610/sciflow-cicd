@@ -25,7 +25,7 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from configure_github_repo import ApiError
-from scripts import cli, doctor, headless, interactive, interactive_apply, setup_github_repo
+from scripts import cli, doctor, headless, setup_github_repo
 from test_permission_degradation import CleanBaseApi
 from api_test_support import InventoryApi
 
@@ -46,11 +46,12 @@ class P6ClientSetupTutorialDocumentationTests(unittest.TestCase):
         readme = README_PATH.read_text(encoding="utf-8")
         for quick_literal in (
             "install.sh",
+            "sciflow-cicd --help",
             "sciflow-cicd doctor",
-            "Target repository (OWNER/REPO): ",
-            "1. Resume existing setup",
-            "2. Start from scratch",
-            "Apply these changes? [y/N]: ",
+            "examples/setup-policy.json",
+            "docs/policy-reference.md",
+            "Declarative Setup",
+            "expected_sha",
             "sciflow-cicd dry-run --policy",
             "sciflow-cicd apply --policy",
             "--dry-run-result",
@@ -90,21 +91,21 @@ class P6ClientSetupTutorialDocumentationTests(unittest.TestCase):
             "[MISSING]",
             "[UNSUPPORTED]",
             "[INACCESSIBLE]",
-            # Interactive Setup prompts & stages
-            "Target repository (OWNER/REPO): ",
-            "1. Resume existing setup",
-            "2. Start from scratch",
+            # Policy authoring & schema validation
+            "examples/setup-policy.json",
+            "examples/setup-policy-v2-agent-skills.json",
+            "policy-reference.md",
             ".local/setup-policy.json",
-            "Dry-Run Summary: Proposed Changes for",
-            "Apply these changes? [y/N]: ",
+            "expected_sha",
             ".local/setup-dry-run.json",
-            # Headless Mode & Setup PR
+            # Declarative Setup & Setup PR
+            "Declarative Setup",
             "sciflow-cicd dry-run --policy",
             "sciflow-cicd apply --policy",
             "--dry-run-result",
             "codex/workflows-",
             # Repeat convergence & drift / partial-run recovery
-            "No changes needed. Repository is already in the desired state.",
+            '"status": "no-op"',
             "Repository state changed since the accepted Dry-Run; inspect a new Dry-Run before applying.",
         )
         for literal in required_literals:
@@ -230,7 +231,7 @@ class P6ClientSetupTutorialExecutionTests(unittest.TestCase):
         self.assertEqual(payload["repository"], "acme/project")
         self.assertEqual(len(payload["controls"]), 10)
 
-    def test_interactive_and_headless_convergence_drift_rejection_and_partial_run_recovery(self):
+    def test_declarative_setup_convergence_drift_rejection_and_partial_run_recovery(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             policy_path = tmp_path / ".local" / "setup-policy.json"
@@ -263,7 +264,7 @@ class P6ClientSetupTutorialExecutionTests(unittest.TestCase):
             policy_path.parent.mkdir(parents=True, exist_ok=True)
             policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8")
 
-            # 1. Headless Dry-Run (zero writes)
+            # 1. Declarative Dry-Run (zero writes)
             dr_out = io.StringIO()
             with patch("scripts.headless.GitHubApi", return_value=api), redirect_stdout(dr_out):
                 dr_exit = headless.run_headless_apply(
@@ -312,19 +313,28 @@ class P6ClientSetupTutorialExecutionTests(unittest.TestCase):
             staged_branch_file = next(k for k in api.files if k.endswith("/.github/workflows/ci.yml"))
             api.files["/repos/acme/project/contents/.github/workflows/ci.yml"] = api.files[staged_branch_file]
 
-            session = interactive.Session(
-                repository="acme/project",
-                api=api,
-                in_stream=io.StringIO("n\n"),
-                out_stream=io.StringIO(),
-                err_stream=io.StringIO(),
-            )
-            conv_exit = interactive_apply.run_interactive_apply(session, policy)
+            conv_dr_out = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), redirect_stdout(conv_dr_out):
+                conv_dr_exit = headless.run_headless_apply(
+                    str(policy_path), repo="acme/project", token="mock-token", apply=False
+                )
+            self.assertEqual(conv_dr_exit, 0)
+            self.assertEqual(json.loads(conv_dr_out.getvalue())["changes"], [])
+            dry_run_path.write_text(conv_dr_out.getvalue(), encoding="utf-8")
+
+            conv_out = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), redirect_stdout(conv_out):
+                conv_exit = headless.run_headless_apply(
+                    str(policy_path),
+                    repo="acme/project",
+                    token="mock-token",
+                    apply=True,
+                    dry_run_path=str(dry_run_path),
+                )
             self.assertEqual(conv_exit, 0)
-            self.assertIn(
-                "No changes needed. Repository is already in the desired state.",
-                session.out_stream.getvalue(),
-            )
+            conv_data = json.loads(conv_out.getvalue())
+            self.assertEqual(conv_data["status"], "no-op")
+            self.assertEqual(conv_data["changes"], [])
 
             # 5. Partial-run / missing workflow scope failure surfaces explicit recovery guidance
             class PartialStagingApi(CleanBaseApi):

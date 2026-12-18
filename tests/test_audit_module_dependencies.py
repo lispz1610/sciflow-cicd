@@ -147,7 +147,7 @@ class LayeringViolationTests(unittest.TestCase):
             scripts_dir.mkdir()
 
             (scripts_dir / "interactive_sample.py").write_text("def sample(): pass\n", encoding="utf-8")
-            (scripts_dir / "policy_assembly.py").write_text(
+            (scripts_dir / "setup_github_repo.py").write_text(
                 "from interactive_sample import sample\n",
                 encoding="utf-8",
             )
@@ -156,7 +156,7 @@ class LayeringViolationTests(unittest.TestCase):
             self.assertFalse(result.is_clean)
             self.assertTrue(len(result.layering_violations) >= 1)
             violation = result.layering_violations[0]
-            self.assertEqual(violation.source_module, "policy_assembly")
+            self.assertEqual(violation.source_module, "setup_github_repo")
             self.assertEqual(violation.target_module, "interactive_sample")
 
 

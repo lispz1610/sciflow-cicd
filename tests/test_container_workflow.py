@@ -17,10 +17,6 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 from tests.test_install_github_workflows import WorkflowApi, CHECKOUT, DEPENDENCY
-from scripts.interactive_workflows_rulesets import prompt_workflows_stage
-from scripts.interactive import Session
-import io
-from unittest.mock import MagicMock
 
 LOGIN_SHA = "9780b0c442fbb1117ed29e0efdff1e18412f7567"
 BUILD_SHA = "471d1dc4e07e5cdedd4c2171150001c434f0b7a4"
@@ -191,45 +187,6 @@ class ContainerWorkflowTests(unittest.TestCase):
         self.assertNotIn("push: true", content)
         self.assertIn("packages: write", content)
         self.assertIn("contents: read", content)
-
-    def test_interactive_default_does_not_install_container_workflow(self):
-        """Interactive prompt default selection does not include container workflow."""
-        in_stream = io.StringIO("y\n" + "\n" * 25)  # Accept workflows, accept default options
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        templates = [wf["template"] for wf in stage["workflows"]]
-        self.assertNotIn("container-publish", templates)
-        self.assertNotIn("container", templates)
-
-    def test_interactive_opt_in_container_workflow(self):
-        """User explicitly choosing container option installs the container workflow."""
-        in_stream = io.StringIO("y\n\n\n5\n\n\n\n\n\n")
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        templates = [wf["template"] for wf in stage["workflows"]]
-        self.assertEqual(templates, ["container-publish"])
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["filename"], "container-publish.yml")
-        self.assertIn("checkout_sha", wf)
-        self.assertIn("login_action_sha", wf)
-        self.assertIn("build_action_sha", wf)
-
-    def test_interactive_resume_preselects_container_when_in_defaults(self):
-        """Resume mode includes container when present in previous defaults."""
-        session = Session(
-            repository="owner/repo",
-            api=MagicMock(),
-            resume_mode=True,
-            defaults={"workflows": ["container-publish"]},
-        )
-        in_stream = io.StringIO("y\n\n\n\n\n\n\n\n\n")
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(session=session, in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 1)
-        self.assertEqual(stage["workflows"][0]["template"], "container-publish")
 
 
 if __name__ == "__main__":

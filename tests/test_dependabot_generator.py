@@ -14,7 +14,7 @@ SCRIPTS_DIR = ROOT_DIR / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from api_test_support import CleanRepoApi, FakeApi
+from api_test_support import CleanRepoApi
 import hashlib
 import base64
 
@@ -45,9 +45,7 @@ class DependabotFakeApi(CleanRepoApi):
 from scripts.dependabot_generator import (
     validate_dependabot_stage,
     render_dependabot_config,
-    detect_dependabot_ecosystems,
 )
-from scripts.interactive_dependabot import prompt_dependabot_stage
 import scripts.setup_github_repo as setup
 
 
@@ -161,35 +159,6 @@ class DependabotGeneratorTests(unittest.TestCase):
         self.assertEqual(len(changes), 1)
         self.assertEqual(changes[0]["path"], ".github/dependabot.yml")
         self.assertEqual(changes[0]["status"], "pending")
-
-
-    def test_prompt_dependabot_stage_confirmed(self):
-        import io
-        from scripts.interactive import Session
-        session = Session(
-            repository="acme/project",
-            api=FakeApi(),
-            in_stream=io.StringIO("y\n"),
-            out_stream=io.StringIO(),
-            err_stream=io.StringIO(),
-        )
-        stage = prompt_dependabot_stage(session)
-        self.assertIsNotNone(stage)
-        self.assertEqual(stage["name"], "dependabot")
-        self.assertEqual(stage["cadence"], "monthly")
-
-    def test_prompt_dependabot_stage_declined(self):
-        import io
-        from scripts.interactive import Session
-        session = Session(
-            repository="acme/project",
-            api=FakeApi(),
-            in_stream=io.StringIO("n\n"),
-            out_stream=io.StringIO(),
-            err_stream=io.StringIO(),
-        )
-        stage = prompt_dependabot_stage(session)
-        self.assertIsNone(stage)
 
 
 if __name__ == "__main__":

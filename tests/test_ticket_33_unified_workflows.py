@@ -1,14 +1,10 @@
 """Tests for Ticket #33: Unified Workflows Schema, Runner Options, and Fork Guard."""
 
-import io
-import json
 import unittest
 import yaml
 
 from scripts import install_github_workflows as installer
 from scripts import setup_github_repo as setup_mod
-from scripts import interactive_workflows_rulesets as interactive_mod
-from scripts.prompts import PromptExit
 
 
 CHECKOUT = installer.DEFAULT_CHECKOUT_SHA
@@ -292,49 +288,6 @@ class ForkExecutionGuardTests(unittest.TestCase):
             any("collaborator" in w.lower() for w in warnings),
             f"Expected outside collaborator warning in {warnings}",
         )
-
-
-class InteractivePromptsTests(unittest.TestCase):
-    """Test interactive workflow prompting with runner selection and pr-ci customization."""
-
-    def test_prompt_workflows_stage_default_self_hosted_runner(self):
-        # 1. confirm stage workflows: y
-        # 2. global runner default (self-hosted): y (default Enter)
-        # 3. runner labels: \n (accepts "self-hosted")
-        # 4. multichoice: 1 (pr-ci)
-        # 5. pr-ci commands: \n (accepts default)
-        # 6. pr-ci triggers: \n (accepts default pull_request)
-        # 7. pr-ci paths: \n (accepts default empty/all)
-        # 8. pr-ci override runner: n (default Enter)
-        in_stream = io.StringIO("y\n\n\n1\n\n\n\n\n")
-        out_stream = io.StringIO()
-
-        stage = interactive_mod.prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["template"], "pr-ci")
-        self.assertEqual(wf["runs_on"], "self-hosted")
-        self.assertEqual(wf["triggers"], ["pull_request"])
-
-    def test_prompt_workflows_stage_hosted_runner_and_pr_ci_customization(self):
-        # 1. confirm stage workflows: y
-        # 2. global runner self-hosted: n (choose hosted)
-        # 3. hosted runner: \n (accepts "ubuntu-24.04")
-        # 4. multichoice: 1 (pr-ci)
-        # 5. pr-ci commands: ruff check .; pytest -v\n
-        # 6. pr-ci triggers: pull_request, push\n
-        # 7. pr-ci paths: \n (accepts default empty/all)
-        # 8. pr-ci override runner: n\n
-        in_stream = io.StringIO("y\nn\n\n1\nruff check .; pytest -v\npull_request, push\n\nn\n")
-        out_stream = io.StringIO()
-
-        stage = interactive_mod.prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["template"], "pr-ci")
-        self.assertEqual(wf["runs_on"], "ubuntu-24.04")
-        self.assertEqual(wf["commands"], ["ruff check .", "pytest -v"])
-        self.assertEqual(wf["triggers"], ["pull_request", "push"])
 
 
 if __name__ == "__main__":

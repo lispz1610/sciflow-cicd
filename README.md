@@ -61,23 +61,31 @@ sciflow-cicd doctor --repo OWNER/REPO --json
 - `[INACCESSIBLE]`: Blocked by missing token scopes or permissions.
 - `[ADVISORY]`: A non-blocking observation, such as zero registered Self-Hosted Runners or an unverifiable runner inventory for a non-OCR workflow; it does not change verdict/exit code.
 
-### Step 2: Run Interactive Setup
+### Step 2: Author or Adapt a Policy Document
+
+Run `sciflow-cicd --help` to see available subcommands (`dry-run`, `apply`, `doctor`, `verify-release`, `ocr`). Copy a shipped Policy template from `examples/` and adapt its target `repository` and `stages` (`features`, `merge`, `actions`, `actions-policy`, `security`, `labels`, `files`, `workflows`, `dependabot`, `agent-skills`, `hooks`, `issue-state-gate`, `gates`) using the [Policy Reference](docs/policy-reference.md):
 
 ```bash
-sciflow-cicd
+mkdir -p .local
+cp examples/setup-policy.json .local/setup-policy.json
+# Or start from Policy v2 (e.g., examples/setup-policy-v2-agent-skills.json)
 ```
 
-Interactive Setup guides you through four phases:
-1. Entering `Target repository (OWNER/REPO): ` and inspecting current configuration (**Resume State**: `1. Resume existing setup` or `2. Start from scratch`, including inspection of managed workflow files `ci.yml`, `dependency-review.yml`, `container-publish.yml`, and `dependabot.yml`).
-2. Selecting **Stage 1–5** options (repo features, merge rules, read-only Actions & security, labels/files, global runner selection defaulting to `self-hosted` with optional custom labels or hosted `ubuntu-24.04`, CI profiles, Advisory Review, Dependabot prompt integration, branch rulesets, Issue State Gate, and Matt Pocock agent skills).
-3. Saving your choices to `.local/setup-policy.json` and previewing a read-only **Dry-Run** diff.
-4. Prompting `Apply these changes? [y/N]: ` before mutating any remote settings or opening a draft Setup PR.
+### Step 3: Preview (Dry-Run) and Apply
+
+```bash
+# 1. Inspect planned changes with read-only Dry-Run
+sciflow-cicd dry-run --policy .local/setup-policy.json --repo OWNER/REPO > .local/setup-dry-run.json
+
+# 2. Apply verified Dry-Run changes (aborts on drift)
+sciflow-cicd apply --policy .local/setup-policy.json --repo OWNER/REPO --dry-run-result .local/setup-dry-run.json
+```
 
 ---
 
-## 3. Headless Mode (Reusable Policies & CI)
+## 3. Declarative Setup (Policies & CI)
 
-Use Headless Mode to preview and apply declarative policies non-interactively using Compare-and-Swap (CAS) anti-drift protection:
+Use **Declarative Setup** to preview and apply versioned policies using Compare-and-Swap (CAS) anti-drift protection:
 
 ```bash
 # 1. Generate and inspect a read-only Dry-Run snapshot
@@ -119,7 +127,7 @@ gh pr merge <PR_NUMBER> --squash --delete-branch --repo OWNER/REPO
 ```
 
 **Operational rules when merging:**
-1. **Two-pass branch rulesets (`gates` / `issue-state-gate`):** Merge the draft Setup PR first (`apply` reports `status: "pending"` on pass 1), let the required check (`status-check`, `smoke-test`, or `Issue State Gate`) pass on an open PR, then re-run `sciflow-cicd` (`1. Resume existing setup`) or `dry-run` + `apply` to activate the ruleset.
+1. **Two-pass branch rulesets (`gates` / `issue-state-gate`):** Merge the draft Setup PR first (`apply` reports `status: "pending"` on pass 1), let the required check (`status-check`, `smoke-test`, or `Issue State Gate`) pass on an open PR, then run a fresh `sciflow-cicd dry-run` + `sciflow-cicd apply` to activate the ruleset.
 2. **Documentation Freshness tracking issues:** Any PR that modifies `.github/workflows/*.yml` triggers `documentation-freshness` and opens a `Documentation freshness: PR #N` issue. Even after you fix docs and `"Latest audit: clean"` appears, **a clean audit never auto-closes the issue**—close the tracking issue manually (`gh issue close <N>`) to turn the check green.
 3. **External Advisory Review:** Advisory Review runs externally under systemd on a dedicated VM via `sciflow-cicd ocr` across allowlisted repositories. It posts non-blocking PR comments and never blocks merging in GitHub UI or via `gh pr merge <PR> --squash`.
 
@@ -213,7 +221,7 @@ python3 scripts/audit_module_dependencies.py
 | **`documentation-freshness` fails despite `"Latest audit: clean"`** | Update `docs/*.md` if workflow behavior changed, verify the clean rerun, and **manually close** the open `Documentation freshness: PR #N` issue. |
 | **Advisory Review fails (`token_budget_reached` or missing vars)** | Configure `OCR_LLM_AUTH_TOKEN`, `OCR_LLM_URL`, `OCR_LLM_MODEL`, `OCR_LLM_FALLBACK_MODEL`, and `OCR_LLM_USE_ANTHROPIC` in the external OCR systemd environment. For 16k models, keep primary `max_tokens_budget: "14000"` + `.gitattributes` pruning and set `OCR_LLM_FALLBACK_MODEL` for long-context failover. |
 | **GitHub PR merge box warns `UNSTABLE` when OCR fails** | Open Code Review is advisory and non-blocking. Merge via the GitHub UI confirmation or `gh pr merge <PR> --squash --repo OWNER/REPO`. |
-| **Apply shows `Pending: 1` for `gates`** | Normal on clean repos: merge the draft Setup PR, let CI pass on an open PR, then re-run `sciflow-cicd`. |
+| **Apply shows `Pending: 1` for `gates`** | Normal on clean repos: merge the draft Setup PR, let CI pass on an open PR, then run a fresh `sciflow-cicd dry-run` and `sciflow-cicd apply`. |
 | **Apply exits `2` (state drift)** | Repo changed after Dry-Run. Re-run `sciflow-cicd dry-run ... > .local/setup-dry-run.json` and re-apply. |
 | **`codeql` / `secret_scanning` / `branch_rulesets` `[UNSUPPORTED]`** | Feature unavailable on private Free repos without Pro/GHAS. Omit stage from policy or use **Settings -> Branches**. |
 | **Repository missing from Zenodo GitHub list** | Zenodo's webhook integration (`public_repo` scope) hides private repos. Use `https://zenodo.org/deposit/new` for private manual deposits, or make the repo public and click **Sync** on Zenodo. |

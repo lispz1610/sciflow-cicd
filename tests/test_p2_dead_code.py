@@ -19,9 +19,7 @@ for extra_path in (ROOT, ROOT / "scripts"):
 
 from scripts import audit_module_dependencies as module_linter
 from scripts import documentation_audit_runner, ocr_preflight, ocr_reviewer, review_readiness
-from scripts import install_github_workflows, interactive_defaults, interactive_workflows_rulesets
-from scripts import doctor, interactive, interactive_actions_security, interactive_customization
-from scripts import interactive_repository_content, provision_agent_skills
+from scripts import doctor, install_github_workflows, provision_agent_skills
 
 
 class DeadScaffoldingRemovalTests(unittest.TestCase):
@@ -58,20 +56,7 @@ class DeadScaffoldingRemovalTests(unittest.TestCase):
 
     def test_unused_imports_removed_from_script_modules(self):
         removed_symbols = {
-            interactive: (
-                "prompt_rulesets_stage", "execute_dry_run", "format_dry_run_summary",
-                "display_dry_run_summary", "prompt_apply_confirmation", "execute_apply",
-                "format_apply_summary",
-            ),
             doctor: ("re", "Tuple"),
-            interactive_defaults: ("Any", "Dict"),
-            interactive_actions_security: ("Union",),
-            interactive_customization: ("List", "Union", "get_profile"),
-            interactive_repository_content: ("re", "List", "PromptExit"),
-            interactive_workflows_rulesets: (
-                "DEFAULT_SETUP_PYTHON_SHA", "DEFAULT_SETUP_UV_SHA", "DEFAULT_PYTHON_VERSIONS",
-                "DEFAULT_CMAKE_BUILD_COMMANDS", "DEFAULT_CMAKE_TEST_COMMANDS",
-            ),
             install_github_workflows: (
                 "DEFAULT_CMAKE_BUILD_COMMANDS", "DEFAULT_CMAKE_TEST_COMMANDS",
                 "format_runs_on", "is_self_hosted",

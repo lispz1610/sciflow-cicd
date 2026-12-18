@@ -1032,60 +1032,8 @@ class ProfileWorkflowStagingTests(unittest.TestCase):
         self.assertEqual(len(api.prs), 1)
 
 
-class ScientificPythonDetectionTests(unittest.TestCase):
-    """Test Python repository detection, package manager detection, and Git LFS detection."""
-
-    def test_detect_python_project_from_files(self):
-        import tempfile
-        for filename in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"):
-            with tempfile.TemporaryDirectory() as tmpdir:
-                path = pathlib.Path(tmpdir) / filename
-                path.write_text("# marker\n", encoding="utf-8")
-                self.assertTrue(installer.detect_python_project(root_dir=tmpdir), f"Failed detecting {filename}")
-
-    def test_detect_python_project_negative(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (pathlib.Path(tmpdir) / "README.md").write_text("# Hello\n", encoding="utf-8")
-            self.assertFalse(installer.detect_python_project(root_dir=tmpdir))
-
-    def test_detect_python_project_from_api_languages(self):
-        class LanguageApi:
-            def request(self, method, path, payload=None):
-                if path == "/repos/acme/project/languages":
-                    return 200, {"Python": 12000, "Shell": 500}
-                return 404, None
-
-        self.assertTrue(installer.detect_python_project(api=LanguageApi(), repository="acme/project"))
-
-    def test_detect_python_project_from_repo_metadata(self):
-        class RepoApi:
-            def request(self, method, path, payload=None):
-                if path == "/repos/acme/project":
-                    return 200, {"language": "Python"}
-                return 404, None
-
-        self.assertTrue(installer.detect_python_project(api=RepoApi(), repository="acme/project"))
-
-    def test_detect_python_package_manager(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (pathlib.Path(tmpdir) / "uv.lock").write_text("", encoding="utf-8")
-            self.assertEqual(installer.detect_python_package_manager(root_dir=tmpdir), "uv")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (pathlib.Path(tmpdir) / "requirements.txt").write_text("pytest\n", encoding="utf-8")
-            self.assertEqual(installer.detect_python_package_manager(root_dir=tmpdir), "pip")
-
-    def test_detect_git_lfs(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (pathlib.Path(tmpdir) / ".gitattributes").write_text("*.dat filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")
-            self.assertTrue(installer.detect_git_lfs(root_dir=tmpdir))
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (pathlib.Path(tmpdir) / ".gitattributes").write_text("*.txt text\n", encoding="utf-8")
-            self.assertFalse(installer.detect_git_lfs(root_dir=tmpdir))
+class ScientificPythonOptionsTests(unittest.TestCase):
+    """Test Python setup mode and workflow rendering options."""
 
     def test_python_profile_system_setup_mode_omits_setup_actions(self):
         try:

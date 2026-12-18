@@ -1,29 +1,13 @@
 """CLI entrypoint and argument parser for sciflow-cicd."""
 
 import argparse
-import os
 from pathlib import Path
 import sys
-from typing import Callable, Dict, Optional, Sequence, TextIO
+from typing import Callable, Dict, Optional, Sequence
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
-
-try:
-    from scripts.interactive import (
-        init_interactive_session,
-        run_state_detection,
-        run_interactive_workflow,
-        run_stages_questionnaire,
-    )
-except ImportError:
-    from interactive import (
-        init_interactive_session,
-        run_state_detection,
-        run_interactive_workflow,
-        run_stages_questionnaire,
-    )
 
 try:
     from scripts.headless import run_headless_apply
@@ -96,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for sciflow-cicd."""
     parser = argparse.ArgumentParser(
         prog="sciflow-cicd",
-        description="Interactive and policy-driven GitHub repository configuration tool for scientific repositories.",
+        description="Declarative Setup GitHub repository configuration tool for scientific repositories.",
     )
     subparsers = parser.add_subparsers(
         dest="command",
@@ -111,17 +95,6 @@ def build_parser() -> argparse.ArgumentParser:
     dry_run_parser.add_argument("--policy", required=True, metavar="PATH")
     dry_run_parser.add_argument("--repo", default=None, metavar="OWNER/REPO")
 
-    setup_parser = subparsers.add_parser(
-        "setup",
-        help="Run interactive repository setup session",
-        description="Run guided interactive repository setup session.",
-    )
-    setup_parser.add_argument(
-        "--questionnaire",
-        action="store_true",
-        help="Run stage-by-stage sequential questionnaire instead of 1-click profile recommendation",
-    )
-
     doctor_parser = subparsers.add_parser(
         "doctor",
         help="Check runtime dependencies, environment health, or repository controls",
@@ -135,8 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     apply_parser = subparsers.add_parser(
         "apply",
-        help="Apply a policy file in headless mode",
-        description="Apply repository configuration declared in a policy file without interactive prompts.",
+        help="Apply a policy file using Declarative Setup",
+        description="Apply repository configuration declared in a policy file via Declarative Setup.",
     )
     apply_parser.add_argument(
         "--policy",
@@ -349,35 +322,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run_interactive(
-    in_stream: Optional[TextIO] = None,
-    out_stream: Optional[TextIO] = None,
-    err_stream: Optional[TextIO] = None,
-    questionnaire: bool = False,
-) -> int:
-    """Entry point for interactive setup session."""
-    out_s = out_stream if out_stream is not None else sys.stdout
-    out_s.write("Starting interactive setup session...\n")
-    out_s.flush()
-
-    session = init_interactive_session(
-        in_stream=in_stream,
-        out_stream=out_stream,
-        err_stream=err_stream,
-        repo_dir=Path.cwd(),
-    )
-    if session is None:
-        return 1
-
-    if not run_state_detection(session):
-        return 1
-
-    if questionnaire or os.environ.get("SCIFLOW_QUESTIONNAIRE") == "1":
-        return run_stages_questionnaire(session)
-
-    return run_interactive_workflow(session)
-
-
 def _dispatch_ocr_preflight_app(args: argparse.Namespace) -> int:
     try:
         from scripts.ocr_app_auth import run_app_preflight
@@ -500,14 +444,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     parser = build_parser()
 
-    # When invoked with no arguments, route to interactive setup session
+    # When invoked with no arguments, print CLI help and exit cleanly
     if not argv:
-        return run_interactive()
+        parser.print_help()
+        return 0
 
     args = parser.parse_args(argv)
-
-    if args.command == "setup":
-        return run_interactive(questionnaire=getattr(args, "questionnaire", False))
 
     if args.command == "doctor":
         try:
