@@ -4,33 +4,17 @@ This context covers the domain concepts and terminology for configuring, auditin
 
 ## Language
 
-**Interactive Setup**:
-A guided command-line session that inspects a repository, asks the maintainer configuration questions, previews changes, and applies them upon confirmation.
-_Avoid_: TUI, GUI, wizard
-
-**Headless Mode**:
-Non-interactive execution of repository inspection, dry-run calculation, or configuration application driven entirely by a saved policy document.
-_Avoid_: Automated mode, silent mode, script mode
+**Declarative Setup**:
+Execution of repository inspection, read-only Dry-Run calculation, and Compare-and-Swap (CAS) drift-checked configuration application driven entirely by a Policy document (`sciflow-cicd dry-run` and `sciflow-cicd apply`).
+_Avoid_: Headless mode, interactive wizard, silent mode, script mode
 
 **Policy**:
 A versioned document that declares the desired end-state of a repository's features, security controls, merge rules, workflows, and agent skills.
 _Avoid_: Config file, manifest, setup file
 
-**Setup Profile**:
-A curated repository archetype configuration that defines recommended features, merge controls, security policies, CI/CD workflows, and agent skills inheriting from Universal Common Baseline Governance.
-_Avoid_: Template, preset, bundle
-
-**Universal Common Baseline Governance**:
-The foundational repository configuration applied universally across all Setup Profiles before archetype specializations are evaluated. Enforces baseline governance including Issues enabled, Wiki disabled, squash merge with automatic branch deletion, read-only Actions token permissions, automated vulnerability alerts, and the canonical triage label taxonomy.
-_Avoid_: Default config, base template, generic setup
-
 **Inventory**:
 A read-only snapshot of a repository's live configuration and plan-gated capabilities queried before proposing or applying changes.
 _Avoid_: State check, read-only mode, fetch
-
-**Resume State**:
-The behavior where Interactive Setup pre-fills prompts from the live Inventory so maintainers can adjust existing configuration without starting from scratch.
-_Avoid_: Update mode, patch mode
 
 **Dry-Run**:
 A read-only calculation of the exact changes required to bring a repository's live Inventory into alignment with a Policy.

@@ -268,8 +268,8 @@ class P6189FinalReadmeAuditTests(unittest.TestCase):
         for step_title in (
             "1. Prerequisites, Token Scopes, and Installation",
             "2. Runtime Diagnostics and Repository Capability Audit",
-            "3. Interactive Setup, Inventory & Resume State, Dry-Run, and Confirmation",
-            "4. Headless Mode",
+            "3. Policy Authoring and Schema Validation",
+            "4. Declarative Setup",
             "5. The Setup Pull Request, Owner Merge, and Two-Pass Gate Activation",
             "6. Repeat Convergence, Missing Capability Fallbacks, and Drift / Partial-Run Recovery",
             "7. Summary of Recorded Disposable-Repository Evidence",
@@ -292,11 +292,11 @@ class P6189FinalReadmeAuditTests(unittest.TestCase):
             "All 7 Client setup subsections must define 'How to verify success'",
         )
 
-        # CLI flags, prompts, and exit codes in practical README manual
-        self.assertIn("Apply these changes? [y/N]: ", self.readme_text)
-        self.assertIn("Target repository (OWNER/REPO): ", self.readme_text)
-        self.assertIn("1. Resume existing setup", self.readme_text)
-        self.assertIn("2. Start from scratch", self.readme_text)
+        # Declarative Setup CLI flags, policy authoring, and exit codes in practical README manual
+        self.assertIn("Declarative Setup", self.readme_text)
+        self.assertIn("examples/setup-policy.json", self.readme_text)
+        self.assertIn("docs/policy-reference.md", self.readme_text)
+        self.assertIn("expected_sha", self.readme_text)
         self.assertIn("sciflow-cicd doctor --repo OWNER/REPO --json", self.readme_text)
         self.assertIn("sciflow-cicd dry-run --policy", self.readme_text)
         self.assertIn("sciflow-cicd apply --policy", self.readme_text)

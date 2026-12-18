@@ -2299,11 +2299,9 @@ class DocumentationIntegrityAndRegressionTests(unittest.TestCase):
         glossary_content = glossary_path.read_text(encoding="utf-8")
 
         canonical_terms = [
-            "Interactive Setup",
-            "Headless Mode",
+            "Declarative Setup",
             "Policy",
             "Inventory",
-            "Resume State",
             "Dry-Run",
             "Advisory Review",
             "Review Setup",

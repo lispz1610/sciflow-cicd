@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> [!NOTE]
+> **Discontinuation note (Issue #97):** Interactive Setup, Resume State, Setup Profiles, and Universal Common Baseline Governance were subsequently discontinued in favor of **Declarative Setup** (`sciflow-cicd dry-run` and `sciflow-cicd apply` driven by a **Policy** document). Decoupled greenfield rulesets remain supported in Declarative Setup.
+
 ## Context
 
 Early iterations of `sciflow-cicd` onboarded repositories through a sequential questionnaire requiring maintainers to answer over fifteen individual prompts across repository features, merge hygiene, Actions permissions, security scanning, workflow templates, and branch rulesets. For maintainers onboarding scientific computing or agent-driven repositories, this created substantial friction and redundant decision-making, often obscuring standard baseline best practices. In addition, greenfield repositories onboarding branch rulesets faced tight coupling to pre-existing pull request checks before any setup pull request had been created or merged.

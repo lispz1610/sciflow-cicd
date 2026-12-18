@@ -26,7 +26,7 @@ class P6DocumentationBoundaryTests(unittest.TestCase):
         for fragment in (
             "prerequisites",
             "quick start",
-            "headless mode",
+            "declarative setup",
             "setup pull request",
             "features",
             "direct scripts",
@@ -121,11 +121,9 @@ class P6DocumentationBoundaryTests(unittest.TestCase):
         self.assertIn("_Avoid_:", glossary)
         # Ensure key P6 domain concepts are defined
         for term in (
-            "**Interactive Setup**:",
-            "**Headless Mode**:",
+            "**Declarative Setup**:",
             "**Policy**:",
             "**Inventory**:",
-            "**Resume State**:",
             "**Dry-Run**:",
             "**Setup Pull Request**:",
             "**Advisory Review**:",

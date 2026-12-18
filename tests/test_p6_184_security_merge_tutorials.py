@@ -198,9 +198,8 @@ class P6SecurityAndMergeTutorialsTests(unittest.TestCase):
     # Slice 3 (AC 3): Solo-maintainer merge path contract & documentation
     # -------------------------------------------------------------------------
     def test_ac3_solo_maintainer_merge_path_preserves_human_merge_without_second_reviewer(self):
-        """AC 3: The solo-maintainer merge path (reviewer='none' in Interactive Setup,
-        'required_approving_review_count': 0 in Policy JSON, --approvals 0 in configure_github_repo.py gates)
-        preserves a human merge decision (required_review_thread_resolution: True,
+        """AC 3: The solo-maintainer merge path ('required_approving_review_count': 0 in Policy JSON,
+        --approvals 0 in configure_github_repo.py gates) preserves a human merge decision (required_review_thread_resolution: True,
         strict_required_status_checks_policy: True, dismiss_stale_reviews_on_push: True)
         without requiring an unavailable second human reviewer (required_approving_review_count: 0).
         """
