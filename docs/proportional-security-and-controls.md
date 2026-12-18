@@ -81,8 +81,7 @@ CodeQL code scanning is capability-gated before any API write is attempted:
 
 Branch rulesets (`scripts/configure_github_repo.py:reconcile_gates`) enforce strict quality and status-check gates on `refs/heads/<default_branch>` while adapting review requirements to the team size:
 - **Solo-Maintainer Merge Path (`required_approving_review_count: 0`):**
-  - **Interactive Setup (`sciflow-cicd`):** Enter `none` (or `solo` / `-`) at the prompt `Reviewer username (or 'none' for solo maintainer with zero required approvals)`.
-  - **Policy JSON (`gates` stage):** Set `"required_approving_review_count": 0` and omit `"reviewer"` (or set `"reviewer": null`).
+  - **Declarative Setup (`sciflow-cicd dry-run` / `apply`, `gates` stage in Policy JSON):** Set `"required_approving_review_count": 0` and omit `"reviewer"` (or set `"reviewer": null`).
   - **Direct CLI (`scripts/configure_github_repo.py gates`):** Pass `--approvals 0` without `--reviewer`.
   - **Preserved Human Merge Protections:** Even with `required_approving_review_count: 0`, the ruleset enforces a human pull-request merge decision with:
     - `required_approving_review_count: 0` (no unavailable second human reviewer required)
@@ -187,7 +186,7 @@ Use the exact GitHub web interface navigation paths and option labels below when
   1. On **public** repositories, **Dependency graph** is enabled automatically (`[CONFIGURED]`).
   2. On **private** repositories (`Free`, `Pro`, `Team`, or `Enterprise`), enable **Dependency graph** via `Settings -> Code security -> Dependency graph` (or by enabling `vulnerability-alerts` in `sciflow-cicd`).
   3. Stage `.github/workflows/dependency-review.yml` via the `workflows` stage (`template: "dependency-review"`, `fail_on_severity: "high"`, `allow_licenses: "MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Python-2.0"`).
-  4. **Plan Gate:** `actions/dependency-review-action` runs on all **public** repositories (`Free` plan included), but on **private** repositories requires **GitHub Advanced Security (GHAS)** on an Enterprise plan. On private `Free`/`Pro`/`Team` repositories without GHAS, `sciflow-cicd` hides `dependency-review` from default interactive choices and `sciflow-cicd doctor` classifies `dependency_review` as `[UNSUPPORTED]`.
+  4. **Plan Gate:** `actions/dependency-review-action` runs on all **public** repositories (`Free` plan included), but on **private** repositories requires **GitHub Advanced Security (GHAS)** on an Enterprise plan. On private `Free`/`Pro`/`Team` repositories without GHAS, `sciflow-cicd` blocks `dependency-review` staging (`Dependency review on private repositories requires GitHub Advanced Security`) and `sciflow-cicd doctor` classifies `dependency_review` as `[UNSUPPORTED]`.
 
 ### 2.6 CodeQL Default Setup
 
@@ -264,7 +263,7 @@ When configuring a new repository, `workflows`, `dependabot`, and `gates` (or `i
    - In GitHub (`Pull requests` tab), mark the draft **Setup Pull Request** ready for review and merge it into `main`.
    - Open (or push to) an evidence pull request `#<N>` targeting `main` so `.github/workflows/ci.yml` (`status-check`, `smoke-test`, or `test`) and `.github/workflows/issue-state-gate.yml` (`Issue State Gate`) complete with `conclusion: "success"`.
 3. **Pass 2 — Activate and Verify the Branch Ruleset:**
-   - Re-run `sciflow-cicd` (selecting `1. Resume existing setup`) or run Headless Mode with `"evidence_pr": <N>`:
+   - Update `.local/setup-policy.json` with `"evidence_pr": <N>` in the `gates` stage and run **Declarative Setup**:
      ```bash
      sciflow-cicd dry-run --policy .local/setup-policy.json > .local/setup-dry-run.json
      sciflow-cicd apply --policy .local/setup-policy.json --dry-run-result .local/setup-dry-run.json

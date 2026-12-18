@@ -262,26 +262,26 @@ Modules in this repository are divided into two architectural tiers:
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│             Presentation & Interactive Tier            │
-│  (cli.py, interactive_*.py, prompts_*.py, cli_*.py)    │
+│               CLI & Runner Presentation Tier           │
+│         (cli.py, headless.py, is_cli_module)           │
 └───────────────────────────┬────────────────────────────┘
-                            │  Allowed: UI imports Core
+                            │  Allowed: CLI/Runner imports Core
                             ▼
 ┌────────────────────────────────────────────────────────┐
 │                   Core Domain Tier                     │
-│  (configure_github_repo, policy_assembly,              │
+│  (configure_github_repo, setup_github_repo,            │
 │   verify_release, release_promotion,                   │
 │   export_release_sbom, orchestrate_issue_frontier,     │
 │   audit_module_dependencies, review_policy, ...)       │
 └────────────────────────────────────────────────────────┘
 ```
 
-1. **Core Domain Modules (`CORE_DOMAIN_MODULES`):** Contains automation logic, GitHub API integration, policy assemblers, verification engines, and security linters.
-2. **Presentation / Interactive Modules (`is_cli_module`):** Contains interactive terminal prompts, question menus, and CLI dispatchers.
+1. **Core Domain Modules (`CORE_DOMAIN_MODULES`):** Contains automation logic, GitHub API integration, policy validation and execution engines, verification engines, and security linters.
+2. **CLI & Presentation Modules (`is_cli_module` / `headless.py`):** Contains CLI dispatchers (`cli.py`), the Declarative Setup runner (`headless.py`), and preventive prefix guards enforced by `is_cli_module` in `scripts/audit_module_dependencies.py`.
 
 **Architectural Layering Rule:**
-- Presentation modules may freely import core domain modules.
-- **Core domain modules must NEVER import presentation or interactive prompt modules.** Core logic must remain completely independent of terminal interaction and UI state.
+- CLI and presentation modules may freely import core domain modules.
+- **Core domain modules must NEVER import CLI or presentation modules** (enforced via `is_cli_module` prefix guards in `scripts/audit_module_dependencies.py`). Core logic must remain completely independent of CLI argument parsing and UI state.
 - The linter checks both top-level and function-level deferred imports. (Type-checking blocks guarded by `if TYPE_CHECKING:` are exempted).
 
 ### Cycle Detection Algorithm
@@ -308,7 +308,7 @@ The linter runs as a mandatory CI step in `.github/workflows/python-app.yml` on 
    ```
    *Expected output on clean codebase:*
    ```text
-   Architectural module dependency audit passed (66 modules, 136 dependencies, 0 cycles, 0 layering violations).
+   Architectural module dependency audit passed (54 modules, 94 dependencies, 0 cycles, 0 layering violations).
    ```
 
 2. **Verbose Dependency Graph Display:**

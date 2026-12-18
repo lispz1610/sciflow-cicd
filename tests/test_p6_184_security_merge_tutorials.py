@@ -212,7 +212,7 @@ class P6SecurityAndMergeTutorialsTests(unittest.TestCase):
             self.assertIn("required_review_thread_resolution", text, f"{doc_name} must document required_review_thread_resolution")
             self.assertIn("strict_required_status_checks_policy", text, f"{doc_name} must document strict_required_status_checks_policy")
             self.assertIn("dismiss_stale_reviews_on_push", text, f"{doc_name} must document dismiss_stale_reviews_on_push")
-            self.assertIn("none", text, f"{doc_name} must document 'none' interactive reviewer input")
+        self.assertIn("Declarative Setup", self.security_doc, "proportional-security-and-controls.md must document Declarative Setup")
 
         # Verify Policy validation accepts solo-maintainer gates stage (required_approving_review_count=0)
         solo_policy = {

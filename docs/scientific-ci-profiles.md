@@ -11,7 +11,7 @@ Scientific and numerical software repositories have fundamentally different test
 - **Virtual execution environments**: Standard GitHub Actions hosted runners (`ubuntu-24.04`) are ephemeral CPU-only virtual machines (`2–4` vCPUs, 7–16 GB RAM) with shared memory and zero physical hardware accelerators (GPUs, TPUs) or high-speed cluster interconnects (InfiniBand, Slingshot).
 - **Risk of misattribution**: Tests passing on virtual CPU runners (such as CPU-emulated OpenCL via POCL or single-node oversubscribed MPI rank checks) risk being mistakenly interpreted as verification of physical GPU kernel correctness, multi-node cluster scalability, or scientific/numerical reproducibility.
 
-To resolve these tensions, `sciflow-cicd` provides specialized, versioned CI workflow templates (`profile-ci` version 1) configured through [Interactive Setup](workflows.md#versioned-workflow-installation) or declarative [Policy](policy-reference.md) documents. Workflows are staged through an owner-reviewed [Setup Pull Request](workflows.md#versioned-workflow-installation) (`codex/workflows-*`), ensuring no unreviewed workflow files reach the default branch.
+To resolve these tensions, `sciflow-cicd` provides specialized, versioned CI workflow templates (`profile-ci` version 1) configured through **Declarative Setup** using [Policy](policy-reference.md) documents. Workflows are staged through an owner-reviewed [Setup Pull Request](workflows.md#versioned-workflow-installation) (`codex/workflows-*`), ensuring no unreviewed workflow files reach the default branch.
 
 ---
 
@@ -41,7 +41,7 @@ The profile accepts the following settings within a Policy `workflows` stage (th
 | `versions` (or `python_versions`) | list of str | `["3.11", "3.12"]` (`DEFAULT_PYTHON_VERSIONS` in `scripts/workflow_defaults.py`) | Supported Python versions (format `X.Y`, such as `["3.10", "3.11", "3.12"]`, `["3.11", "3.12"]`, or `["3.12"]`). Duplicate versions are rejected. |
 | `python_setup_mode` | str (`"setup-python"`, `"uv"`, or `"system"`) | `"setup-python"` | Python runtime setup mode. In `"system"` mode, the job utilizes pre-installed system Python without downloading or installing via `actions/setup-python`. |
 | `package_manager` | str (`"pip"`, `"uv"`, or `"none"`) | `"pip"` | Dependency manager and caching engine. |
-| `cache` | bool | `false` when omitted | Enables native dependency caching (`cache: "pip"` on `actions/setup-python` for `pip`; `enable-cache: true` on `astral-sh/setup-uv` for `uv`). Explicit `true`/`false` is honored; Headless Mode injects an explicit value based on detected dependency manifests. |
+| `cache` | bool | `false` when omitted | Enables native dependency caching (`cache: "pip"` on `actions/setup-python` for `pip`; `enable-cache: true` on `astral-sh/setup-uv` for `uv`). Explicit `true`/`false` is honored; **Declarative Setup** (`run_policy`) injects an explicit value based on detected target-repository dependency manifests (`requirements.txt`, `pyproject.toml`, or `setup.py`). |
 | `install_commands` | list of str (optional) | `None` | Optional explicit dependency installation commands (e.g. `["pip install -e ."]`). |
 | `commands` (or `test_commands`) | list of str | `["python3 -m unittest discover -s tests -p 'test_*.py'"]` (`DEFAULT_TEST_COMMANDS` in `scripts/workflow_defaults.py`) | Nonempty unit test commands executed in each matrix leg (`unit-tests` / `Python CI (${{ matrix.python-version }})`). |
 | `lint_commands` | list of str (optional) | `None` | Optional linting or static analysis commands (e.g. `ruff check .`, `flake8 .`) executed before unit tests (`lint`). |
@@ -86,12 +86,12 @@ All Actions incorporated into `profile-ci` templates are pinned to immutable 40-
 
 During workflow staging via `install()` or `install_selected()`, every pinned commit SHA is verified against the upstream GitHub Commit API (`/repos/{owner}/{repo}/git/commits/{sha}`) before staging bytes. Unverified or mutated SHAs immediately abort staging. Legacy non-profile PR CI (`pr-ci`) maintains its strict single-job contract (`ci:`) without unsolicited concurrency or terminal status-check injections.
 
-### Local workspace detection in Interactive Setup
+### Automatic manifest detection in Declarative Setup
 
-When running `sciflow-cicd` interactively within a workspace:
-- **Local indicator files**: `detect_python_project(root_dir=...)` inspects local indicator files (`pyproject.toml`, `requirements.txt`, `setup.py`, `.python-version`, `environment.yml`, etc.) even when GitHub API repository language statistics are unpopulated.
-- **Git LFS auto-discovery**: `detect_git_lfs(root_dir=...)` inspects local `.gitattributes` for `filter=lfs`, preselecting Git LFS checkout automatically.
-- **Python version discovery**: `detect_python_versions(root_dir=...)` checks local `.python-version` files to populate default matrix versions, falling back to `DEFAULT_PYTHON_VERSIONS` (`["3.11", "3.12"]`).
+When executing **Declarative Setup** (`sciflow-cicd dry-run` / `sciflow-cicd apply`) for a `python` profile with `cache` omitted:
+- **Dependency manifest inspection (`detect_python_dependency_manifest`)**: `run_policy` inspects the target repository's default branch for `requirements.txt`, `pyproject.toml`, or `setup.py`.
+- **Safe cache defaulting**: When a manifest is found, `cache` defaults to `true`; when none is detected, `run_policy` defaults `cache` to `false` and emits a Dry-Run warning so `actions/setup-python` does not fail.
+- **Explicit Policy declaration**: Specify `versions`, `lfs`, `cache`, and `paths` directly in the **Policy** `workflows` entry (falling back to `DEFAULT_PYTHON_VERSIONS` `["3.11", "3.12"]` and `lfs: false` when omitted).
 
 ### Git LFS choices (`lfs: true/false`) and runner quota trade-offs
 
@@ -207,7 +207,7 @@ To eliminate hanging checks, all `profile-ci` workflows generate a stable, unmat
 - **Dynamic `needs` evaluation (`evaluate_status_check`)**: It inspects `NEEDS_CONTEXT` (`${{ toJson(needs) }}`). If any upstream PR job reported `failure` or `cancelled`, the anchor exits nonzero (`Status check failed: ...`). If upstream PR jobs were skipped by `detect-changes`, `failed` is empty and the anchor exits `0` (`Status check passed.`).
 - **Automated ruleset alignment (`inspect_remote_workflow_status_check` and `reconcile_gates`)**:
   - `scripts/install_github_workflows.py:extract_profile_status_check` and `inspect_remote_workflow_status_check` parse the workflow's `# sciflow-cicd workflow-template=profile-ci version=1` marker and `status-check:` job `name:` field from the repository or staged policy.
-  - During Interactive Setup (`scripts/interactive_workflows_rulesets.py:prompt_rulesets_stage`), `sciflow-cicd` automatically proposes the profile's declared check name (`status-check` or `smoke-test`) for branch rulesets.
+  - In **Declarative Setup**, the **Policy** `gates` stage declares the required check mapping in `"checks"` (e.g. `{"status-check": ".github/workflows/ci.yml"}` or `{"smoke-test": ".github/workflows/ci.yml"}`).
   - During Dry-Run (`scripts/setup_github_repo.py:_detect_profile_check_discrepancy`) and apply (`scripts/configure_github_repo.py:reconcile_gates`), `sciflow-cicd` rejects any mismatched check name (such as a raw matrix leg `Python CI (3.11)` or `CMake MPI CI (1-rank)`) with `Discrepancy detected: configured ruleset check '...' does not match profile workflow declared check '...'`. See [proportional security and controls](proportional-security-and-controls.md).
 
 ---
@@ -401,7 +401,7 @@ When running on Google Colab or an HPC cluster, record:
 }
 ```
 
-Both configurations can also be generated through **Interactive Setup** (`sciflow-cicd`) or **Headless Mode** (`sciflow-cicd dry-run --policy ...` followed by `sciflow-cicd apply --policy ... --dry-run-result ...`). Changes are calculated via [Dry-Run](policy-reference.md#applying-policies) and staged in a single draft [Setup Pull Request](workflows.md#versioned-workflow-installation) for **owner merge**.
+Both configurations are applied through **Declarative Setup** (`sciflow-cicd dry-run --policy ...` followed by `sciflow-cicd apply --policy ... --dry-run-result ...`). Changes are calculated via [Dry-Run](policy-reference.md#applying-policies) and staged in a single draft [Setup Pull Request](workflows.md#versioned-workflow-installation) for **owner merge**.
 
 ---
 

@@ -156,7 +156,7 @@ class CurrentDocumentationConsistencyTests(unittest.TestCase):
             with self.subTest(stale=stale):
                 self.assertNotIn(stale, content)
         for current in (
-            "scripts/policy_assembly.py",
+            "scripts/headless.py",
             "tests/test_install_github_workflows.py",
             "tests/test_profile_ci_scaffolding.py",
             "tests/test_repository_capabilities.py",
@@ -176,7 +176,7 @@ class CurrentDocumentationConsistencyTests(unittest.TestCase):
 
     def test_dependency_governance_matches_current_linter_and_ci_split(self):
         content = (DOCS_DIR / "dependency-graph-governance.md").read_text(encoding="utf-8")
-        self.assertIn("66 modules, 136 dependencies", content)
+        self.assertIn("54 modules, 94 dependencies", content)
         self.assertIn("push-only", content)
         self.assertIn("ci.yml", content)
         self.assertIn(
