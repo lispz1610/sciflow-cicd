@@ -1,10 +1,8 @@
 """Tests for proportional Dependency Review workflow with capability gating and license allowlists (#139)."""
 
-import io
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import MagicMock
 
 try:
     import yaml
@@ -15,8 +13,6 @@ SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from interactive import Session
-from interactive_workflows_rulesets import prompt_workflows_stage
 import install_github_workflows as installer
 from install_github_workflows import (
     DEFAULT_CHECKOUT_SHA,
@@ -306,77 +302,6 @@ class DependencyReviewWorkflowTests(unittest.TestCase):
         if yaml is not None:
             parsed_priv = yaml.safe_load(rendered_priv)
             self.assertNotIn("if", parsed_priv["jobs"]["dependency-review"])
-
-    def test_interactive_dependency_review_prompts_custom_options(self):
-        session = Session(
-            repository="acme/project",
-            api=DependencyReviewApi(visibility="public"),
-            inventory={
-                "repository": {"full_name": "acme/project", "visibility": "public"},
-                "capabilities": {
-                    "dependency_review": {
-                        "status": "configured",
-                        "reason": "Dependency review is supported for public repositories",
-                    }
-                },
-            },
-        )
-        # 1. confirm workflows: y
-        # 2. use self-hosted: default Yes (\n)
-        # 3. runner labels: default self-hosted (\n)
-        # 4. select workflows: 2 (dependency review)
-        # 5. fail_on_severity: critical
-        # 6. allow_licenses: Apache-2.0, MIT
-        # 7. deny_licenses: GPL-3.0
-        # 8. comment_summary_in_pr: always
-        in_stream = io.StringIO("y\n\n\n2\ncritical\nApache-2.0, MIT\nGPL-3.0\nalways\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(session=session, in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 1)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["template"], "dependency-review")
-        self.assertEqual(wf["fail_on_severity"], "critical")
-        self.assertEqual(wf["allow_licenses"], "Apache-2.0, MIT")
-        self.assertEqual(wf["deny_licenses"], "GPL-3.0")
-        self.assertEqual(wf["comment_summary_in_pr"], "always")
-        self.assertEqual(wf["runs_on"], "self-hosted")
-
-        rendered = render(wf).decode("utf-8")
-        if yaml is not None:
-            parsed = yaml.safe_load(rendered)
-            step = parsed["jobs"]["dependency-review"]["steps"][1]
-            self.assertEqual(step["with"]["fail-on-severity"], "critical")
-            self.assertEqual(step["with"]["allow-licenses"], "Apache-2.0, MIT")
-            self.assertEqual(step["with"]["deny-licenses"], "GPL-3.0")
-            self.assertEqual(step["with"]["comment-summary-in-pr"], "always")
-
-    def test_interactive_offers_dependency_review_when_supported_on_public_repo(self):
-        session = Session(
-            repository="acme/project",
-            api=DependencyReviewApi(visibility="public"),
-            inventory={
-                "repository": {"full_name": "acme/project", "visibility": "public"},
-                "capabilities": {
-                    "dependency_review": {
-                        "status": "configured",
-                        "reason": "Dependency review is supported for public repositories",
-                    }
-                },
-            },
-        )
-        # Confirm: y, Self-hosted: default, Labels: default, Choice: 2, Severity: default, Allow: default, Deny: default, Comment: default
-        in_stream = io.StringIO("y\n\n\n2\n\n\n\n\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(session=session, in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 1)
-        self.assertEqual(stage["workflows"][0]["template"], "dependency-review")
-        self.assertEqual(stage["workflows"][0]["fail_on_severity"], "high")
-        self.assertIn("MIT", stage["workflows"][0]["allow_licenses"])
-        self.assertEqual(stage["workflows"][0]["runs_on"], "self-hosted")
 
     def test_dry_run_rejects_dependency_review_on_private_free_repo(self):
         api = DependencyReviewApi(visibility="private", plan_name="free", admin=True)

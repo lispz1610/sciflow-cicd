@@ -1,13 +1,11 @@
 """Public seams for the optional Advisory Review stage."""
 
-import io
 import os
 import subprocess
 import textwrap
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.interactive import Session
 from scripts.install_github_workflows import install_selected, REVIEW_RUNTIME_MARKER
 from scripts.review_policy import validate_policy as validate_review
 from scripts.review_readiness import review_readiness

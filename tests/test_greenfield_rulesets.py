@@ -21,10 +21,8 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 import scripts.setup_github_repo as setup
-from scripts.interactive_apply import format_apply_summary, format_dry_run_summary
-from scripts.interactive_workflows_rulesets import prompt_rulesets_stage
 from scripts.headless import run_headless_apply
-from api_test_support import FakeApi, InventoryApi
+from api_test_support import InventoryApi
 
 
 class GreenfieldRulesetPolicyValidationTests(unittest.TestCase):
@@ -184,85 +182,8 @@ class GreenfieldRulesetStagingTests(unittest.TestCase):
         self.assertEqual(planned, [])
 
 
-class GreenfieldInteractivePromptTests(unittest.TestCase):
-    """Test interactive prompt_rulesets_stage supporting skipped evidence_pr."""
-
-    def test_skipping_evidence_pr_with_blank_input(self):
-        # Confirm: y, PR: blank (skip), Reviewer: octocat, Check: ci-check
-        in_stream = io.StringIO("y\n\noctocat\nci-check\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_rulesets_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(stage["name"], "gates")
-        self.assertIsNone(stage.get("evidence_pr"))
-        self.assertEqual(stage["reviewer"], "octocat")
-        self.assertEqual(stage["checks"], {"ci-check": ".github/workflows/ci.yml"})
-
-    def test_skipping_evidence_pr_with_skip_keyword(self):
-        # Confirm: y, PR: 'skip', Reviewer: octocat, Check: ci-check
-        in_stream = io.StringIO("y\nskip\noctocat\nci-check\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_rulesets_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertIsNone(stage.get("evidence_pr"))
-
-    def test_skipping_evidence_pr_with_none_keyword(self):
-        # Confirm: y, PR: 'none', Reviewer: none (solo maintainer), Check: ci-check
-        in_stream = io.StringIO("y\nnone\nnone\nci-check\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_rulesets_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertIsNone(stage.get("evidence_pr"))
-        self.assertEqual(stage.get("required_approving_review_count"), 0)
-
-    def test_compact_guidance_banner_is_within_two_lines(self):
-        in_stream = io.StringIO("n\n")
-        out_stream = io.StringIO()
-
-        prompt_rulesets_stage(in_stream=in_stream, out_stream=out_stream)
-        output = out_stream.getvalue().strip()
-        lines = [line for line in output.split("\n") if line.strip() and not line.strip().startswith("Configure branch ruleset")]
-        self.assertLessEqual(len(lines), 2)
-
-
-class GreenfieldHeadlessAndSummaryTests(unittest.TestCase):
-    """Test headless execution and dry-run/apply summaries for greenfield policies."""
-
-    def test_dry_run_summary_and_apply_summary_format_pending_gate(self):
-        dry_run_result = {
-            "mode": "dry-run",
-            "repository": "acme/project",
-            "changes": [
-                {
-                    "stage": "gates",
-                    "scope": "acme/project",
-                    "status": "pending",
-                    "reason": "Merge the draft Setup Pull Request or provide an approved evidence PR with successful CI checks before applying this gate",
-                }
-            ],
-        }
-        summary = format_dry_run_summary(dry_run_result)
-        self.assertIn("Pending gates and rulesets", summary)
-        self.assertIn("Status: pending", summary)
-
-        apply_result = {
-            "mode": "apply",
-            "repository": "acme/project",
-            "changes": [
-                {
-                    "stage": "gates",
-                    "scope": "acme/project",
-                    "status": "pending",
-                    "reason": "Merge the draft Setup Pull Request or provide an approved evidence PR with successful CI checks before applying this gate",
-                }
-            ],
-        }
-        apply_summary = format_apply_summary(apply_result)
-        self.assertIn("Pending: 1", apply_summary)
-        self.assertIn("Verified direct settings are complete; pending work still needs owner action.", apply_summary)
+class GreenfieldHeadlessTests(unittest.TestCase):
+    """Test declarative execution for greenfield policies without evidence_pr."""
 
     def test_headless_dry_run_and_apply_without_evidence_pr(self):
         policy_data = {

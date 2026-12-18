@@ -25,7 +25,6 @@ if str(TESTS_DIR) not in sys.path:
 
 from configure_github_repo import ApiError
 from scripts.headless import run_headless_apply
-from scripts.interactive_apply import execute_dry_run
 from scripts.setup_github_repo import compute_policy_sha256, run_policy
 
 
@@ -656,20 +655,26 @@ class TestHeadlessApplyPublicSelfHostedForkGuard(unittest.TestCase):
                 msg=f"unexpected statuses: {apply_data['changes']}",
             )
 
-    def test_interactive_setup_policy_and_dry_run_apply_in_headless_mode(self):
-        """Saving Policy and Dry-Run from Interactive Setup on a public repo applies cleanly in Headless Mode."""
+    def test_declarative_policy_dry_run_and_apply_in_headless_mode(self):
+        """Saving Policy and Dry-Run from Declarative Setup on a public repo applies cleanly."""
         policy = self._public_self_hosted_policy()
         saved_policy = copy.deepcopy(policy)
         api = _PublicWorkflowApi()
-
-        dry_run_result = execute_dry_run(api, "acme/project", policy)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir_path = Path(tmpdir)
             policy_path = tmpdir_path / "policy.json"
             plan_path = tmpdir_path / "dry-run.json"
             policy_path.write_text(json.dumps(saved_policy), encoding="utf-8")
-            plan_path.write_text(json.dumps(dry_run_result), encoding="utf-8")
+
+            dry_stdout = io.StringIO()
+            dry_stderr = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), \
+                 patch.dict(os.environ, {"GITHUB_TOKEN": "mock-token"}), \
+                 redirect_stdout(dry_stdout), redirect_stderr(dry_stderr):
+                dry_exit = run_headless_apply(str(policy_path), apply=False)
+            self.assertEqual(dry_exit, 0, msg=f"stderr={dry_stderr.getvalue()} stdout={dry_stdout.getvalue()}")
+            plan_path.write_text(dry_stdout.getvalue(), encoding="utf-8")
 
             apply_stdout = io.StringIO()
             apply_stderr = io.StringIO()
@@ -1126,17 +1131,21 @@ class TestHeadlessDocumentationFreshnessExpectedShas(unittest.TestCase):
             out = json.loads(stdout.getvalue())
             self.assertEqual([c["path"] for c in out["changes"]], [guide_path])
 
-    def test_inventory_profile_to_policy_headless_full_upgrade_convergence(self):
+    def test_inventory_policy_headless_full_upgrade_convergence(self):
         import base64
         from scripts.dependabot_generator import render_dependabot_config
         from scripts.install_github_workflows import (
+            DEFAULT_CHECKOUT_SHA,
+            DEFAULT_CONTAINER_BUILD_SHA,
+            DEFAULT_CONTAINER_LOGIN_SHA,
+            DEFAULT_DEPENDENCY_SHA,
             _agent_skills_bundle,
             render,
             render_documentation_suite,
             render_issue_state_gate_suite,
         )
         from scripts.setup_github_repo import inventory
-        from scripts.setup_profiles import profile_to_policy
+        from scripts.workflow_defaults import DEFAULT_PYTHON_VERSIONS, DEFAULT_TEST_COMMANDS
 
         class _FullUpgradeApi(_PublicWorkflowApi):
             def request(self, method, path, payload=None):
@@ -1200,7 +1209,7 @@ class TestHeadlessDocumentationFreshnessExpectedShas(unittest.TestCase):
             "open_pull_requests_limit": 5,
             "groups": True,
         }).encode("utf-8") + b"# outdated\n"
-        _seed(".github/dependabot.yml", dep_bytes)
+        dep_sha = _seed(".github/dependabot.yml", dep_bytes)
 
         # Seed outdated ci.yml with Dependabot-bumped Action pins
         bumped_checkout = "a" * 40
@@ -1215,15 +1224,108 @@ class TestHeadlessDocumentationFreshnessExpectedShas(unittest.TestCase):
             "setup_python_sha": bumped_setup_python,
             "python": {"versions": ["3.12"], "commands": ["pytest -q"]},
         }) + b"# outdated\n"
-        _seed(".github/workflows/ci.yml", ci_bytes)
+        ci_sha = _seed(".github/workflows/ci.yml", ci_bytes)
 
         inv = inventory(api, "acme/project", include_workflows=True)
+        managed_suites = inv.get("managed_suites", {})
+        gate_shas = managed_suites.get("issue-state-gate", {})
+        doc_shas = managed_suites.get("documentation-freshness", {})
+        ci_meta = next(
+            (
+                item
+                for item in inv.get("managed_workflows", [])
+                if item.get("path") == ".github/workflows/ci.yml" or item.get("filename") == "ci.yml"
+            ),
+            {},
+        )
+        dep_meta = inv.get("dependabot", {})
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            repo_dir = Path(tmpdir) / "repo"
-            repo_dir.mkdir()
-            (repo_dir / "pyproject.toml").write_text("[project]\nname = 'acme'\n", encoding="utf-8")
-            policy = profile_to_policy("full-suite", repository="acme/project", repo_dir=repo_dir, inventory=inv)
+            policy = {
+                "version": 2,
+                "repository": "acme/project",
+                "stages": [
+                    {"name": "features", "enable": ["issues"], "disable": ["wiki"]},
+                    {
+                        "name": "merge",
+                        "settings": {
+                            "allow_squash_merge": True,
+                            "allow_merge_commit": False,
+                            "allow_rebase_merge": False,
+                            "delete_branch_on_merge": True,
+                            "allow_update_branch": True,
+                        },
+                    },
+                    {
+                        "name": "actions-policy",
+                        "settings": {"default_workflow_permissions": "read"},
+                    },
+                    {
+                        "name": "security",
+                        "enable": ["vulnerability-alerts", "automated-security-fixes"],
+                    },
+                    {
+                        "name": "workflows",
+                        "workflows": [
+                            {
+                                "template": "profile-ci",
+                                "template_version": 1,
+                                "profile": "python",
+                                "filename": "ci.yml",
+                                "triggers": ["pull_request"],
+                                "expected_sha": ci_meta.get("sha") or ci_sha,
+                                "checkout_sha": ci_meta.get("checkout_sha", DEFAULT_CHECKOUT_SHA),
+                                "setup_python_sha": ci_meta.get("setup_python_sha"),
+                                "python": {
+                                    "versions": list(DEFAULT_PYTHON_VERSIONS),
+                                    "package_manager": "pip",
+                                    "cache": True,
+                                    "lfs": False,
+                                    "commands": list(DEFAULT_TEST_COMMANDS),
+                                },
+                            },
+                            {
+                                "template": "container-publish",
+                                "template_version": 1,
+                                "filename": "container-publish.yml",
+                                "triggers": ["pull_request"],
+                                "checkout_sha": DEFAULT_CHECKOUT_SHA,
+                                "login_action_sha": DEFAULT_CONTAINER_LOGIN_SHA,
+                                "build_action_sha": DEFAULT_CONTAINER_BUILD_SHA,
+                            },
+                            {
+                                "template": "dependency-review",
+                                "template_version": 1,
+                                "filename": "dependency-review.yml",
+                                "triggers": ["pull_request"],
+                                "checkout_sha": DEFAULT_CHECKOUT_SHA,
+                                "action_sha": DEFAULT_DEPENDENCY_SHA,
+                                "fail_on_severity": "high",
+                                "allow_licenses": "MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, Python-2.0",
+                            },
+                        ],
+                    },
+                    {
+                        "name": "agent-skills",
+                        "bundle": "mattpocock",
+                        "expected_sha": doc_shas["expected_sha"],
+                        "expected_shas": dict(doc_shas["expected_shas"]),
+                    },
+                    {
+                        "name": "issue-state-gate",
+                        "expected_sha": gate_shas["expected_sha"],
+                        "expected_shas": dict(gate_shas["expected_shas"]),
+                    },
+                    {
+                        "name": "dependabot",
+                        "cadence": dep_meta.get("cadence", "weekly"),
+                        "package_ecosystems": dep_meta.get("package_ecosystems", ["github-actions"]),
+                        "open_pull_requests_limit": dep_meta.get("open_pull_requests_limit", 5),
+                        "groups": dep_meta.get("groups", True),
+                        "expected_sha": dep_meta.get("sha") or dep_sha,
+                    },
+                ],
+            }
             policy_path = Path(tmpdir) / "policy.json"
             plan_path = Path(tmpdir) / "dry-run.json"
             policy_path.write_text(json.dumps(policy), encoding="utf-8")

@@ -1,14 +1,8 @@
 """Tests for CMake and MPI CI profile with smoke tests, ccache, and device boundary demarcation."""
 
-import base64
-import io
-import json
-import os
 import pathlib
 import sys
-import tempfile
 import unittest
-from unittest.mock import MagicMock
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = ROOT_DIR / "scripts"
@@ -21,62 +15,10 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import install_github_workflows as installer
-from setup_github_repo import run_policy, validate_policy
-from interactive_workflows_rulesets import prompt_workflows_stage, prompt_cmake_mpi_ci_options
-from interactive import Session
+from setup_github_repo import run_policy
 from test_install_github_workflows import WorkflowApi
 
 CHECKOUT = "11bd71901bbe5b1630ceea73d27597364c9af683"
-
-
-class CMakeMPIProjectDetectionTests(unittest.TestCase):
-    """Test detection of CMake and MPI / OpenCL projects via API and local workspace."""
-
-    def test_detect_cmake_mpi_project_from_api_with_mpi_and_opencl(self):
-        cmake_content = (
-            "cmake_minimum_required(VERSION 3.20)\n"
-            "project(ScientificSimulation CXX)\n"
-            "find_package(MPI REQUIRED)\n"
-            "find_package(OpenCL REQUIRED)\n"
-            "add_executable(sim src/main.cpp)\n"
-            "target_link_libraries(sim PRIVATE MPI::MPI_CXX OpenCL::OpenCL)\n"
-        )
-        api = MagicMock()
-        api.request.return_value = (
-            200,
-            {
-                "type": "file",
-                "encoding": "base64",
-                "content": base64.b64encode(cmake_content.encode("utf-8")).decode("ascii"),
-                "sha": "1234567890abcdef1234567890abcdef12345678",
-            },
-        )
-        detected = installer.detect_cmake_mpi_project(api, "owner/sim-repo", "main")
-        self.assertTrue(detected["detected"])
-        self.assertTrue(detected["has_mpi"])
-        self.assertTrue(detected["has_opencl"])
-        self.assertIn("libopenmpi-dev", detected["runner_dependencies"])
-        self.assertIn("openmpi-bin", detected["runner_dependencies"])
-        self.assertIn("pocl-opencl-icd", detected["runner_dependencies"])
-        self.assertEqual(detected["ranks"], [1, 2])
-
-    def test_detect_cmake_mpi_project_from_local_workspace(self):
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            cmake_file = pathlib.Path(tmp_dir) / "CMakeLists.txt"
-            cmake_file.write_text("cmake_minimum_required(VERSION 3.20)\nfind_package(MPI REQUIRED)\n")
-            detected = installer.detect_cmake_mpi_project(workspace_dir=tmp_dir)
-            self.assertTrue(detected["detected"])
-            self.assertTrue(detected["has_mpi"])
-            self.assertFalse(detected["has_opencl"])
-            self.assertEqual(detected["ranks"], [1, 2])
-
-    def test_detect_cmake_mpi_project_not_found(self):
-        api = MagicMock()
-        api.request.return_value = (404, {"message": "Not Found"})
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            detected = installer.detect_cmake_mpi_project(api, "owner/empty-repo", "main", workspace_dir=tmp_dir)
-            self.assertFalse(detected["detected"])
-            self.assertFalse(detected["has_mpi"])
 
 
 class CMakeMPIProfileWorkflowRenderingTests(unittest.TestCase):
@@ -716,85 +658,6 @@ class CMakeMPIProfileWorkflowRenderingTests(unittest.TestCase):
         self.assertIn("clang", cache_step["with"]["key"])
 
 
-class CMakeMPIInteractiveSetupTests(unittest.TestCase):
-    """Test interactive prompting and CMake/MPI workflow staging."""
-
-    def test_prompt_workflows_stage_selects_cmake_mpi_profile(self):
-        # 1. Confirm staging workflows: y
-        # 2. Self-hosted default: \n (Yes)
-        # 3. Runner labels: \n (self-hosted)
-        # 4. Select CMake / MPI CI (option 4) and dependency review (option 2): "4, 2"
-        # 5. Manual build: n
-        # 6. CMake build commands: default (newline)
-        # 7. MPI rank counts: "1, 2, 4"
-        # 8. Compilers: default gcc (newline)
-        # 9. OpenMP threads: default 2 (newline)
-        # 10. Test commands: default (newline)
-        # 11. Install system deps: default No on self-hosted (newline)
-        # 12. Runner dependencies: default (newline)
-        # 13. Compiler cache (ccache): default (newline)
-        # 14. OpenCL compilation: y
-        # 15. Paths: default blank (newline)
-        # 16. Triggers: default pull_request (newline)
-        # 17. Status check name: default status-check (newline)
-        # 18. Dependency Review severity: default (newline)
-        # 19. Dependency Review allow_licenses: default (newline)
-        # 20. Dependency Review deny_licenses: default (newline)
-        # 21. Dependency Review comment_summary: default (newline)
-        user_input = "y\n\n\n4, 2\nn\n\n1, 2, 4\n\n\n\n\n\n\ny\n\n\n\n\n\n\n\n"
-        in_stream = io.StringIO(user_input)
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(stage["name"], "workflows")
-        self.assertEqual(len(stage["workflows"]), 2)
-
-        cmake_wf = next(w for w in stage["workflows"] if w.get("profile") == "cmake-mpi")
-        self.assertEqual(cmake_wf["template"], "profile-ci")
-        self.assertEqual(cmake_wf["cmake_mpi"]["ranks"], [1, 2, 4])
-        self.assertEqual(cmake_wf["cmake_mpi"]["compilers"], ["gcc"])
-        self.assertEqual(cmake_wf["cmake_mpi"]["omp_threads"], 2)
-        self.assertFalse(cmake_wf["cmake_mpi"]["install_system_deps"])
-        self.assertTrue(cmake_wf["cmake_mpi"]["opencl"])
-        self.assertFalse(cmake_wf["cmake_mpi"]["manual_build"])
-        self.assertTrue(cmake_wf["cmake_mpi"]["ccache"])
-        self.assertEqual(cmake_wf["triggers"], ["pull_request"])
-        self.assertEqual(cmake_wf["status_check_name"], "status-check")
-
-        # Validate with policy validator
-        policy = {"version": 1, "stages": [stage]}
-        self.assertEqual(validate_policy(policy), [stage])
-
-    def test_prompt_workflows_stage_hosted_runner_defaults_install_system_deps(self):
-        # 1. Confirm: y
-        # 2. Self-hosted default: n (Hosted)
-        # 3. Hosted runner: \n (ubuntu-24.04)
-        # 4. Select option 4 (CMake CI): "4"
-        # 5. Manual build: \n
-        # 6. Build commands: \n
-        # 7. MPI ranks: \n
-        # 8. Compilers: \n
-        # 9. OpenMP threads: \n
-        # 10. Test commands: \n
-        # 11. Install system deps: \n (default Yes on hosted)
-        # 12. Runner dependencies: \n
-        # 13. Compiler cache: \n
-        # 14. OpenCL: \n
-        # 15. Paths: \n
-        # 16. Triggers: \n
-        # 17. Status check name: \n
-        user_input = "y\nn\n\n4\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
-        in_stream = io.StringIO(user_input)
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        cmake_wf = stage["workflows"][0]
-        self.assertEqual(cmake_wf["runs_on"], "ubuntu-24.04")
-        self.assertTrue(cmake_wf["cmake_mpi"]["install_system_deps"])
-
-
 class CMakeMPIHeadlessStagingTests(unittest.TestCase):
     """Test Headless Mode Dry-Run and Setup Pull Request staging for cmake-mpi profile."""
 
@@ -871,7 +734,7 @@ class CMakeMPIHeadlessStagingTests(unittest.TestCase):
 
 
 class CMakeMPIValidationAndResumeTests(unittest.TestCase):
-    """Test validation errors and interactive resume preselection."""
+    """Test validation errors for CMake/MPI CI profiles."""
 
     def test_rejects_invalid_ranks(self):
         for invalid_ranks in ([0], [-2], ["one"], [1, 1], []):
@@ -947,133 +810,6 @@ class CMakeMPIValidationAndResumeTests(unittest.TestCase):
                 }
                 with self.assertRaises(ValueError):
                     installer.render(spec)
-
-    def test_resume_mode_preselects_cmake_mpi_profile(self):
-        session = Session(repository="acme/project", api=MagicMock())
-        session.resume_mode = True
-        session.defaults = {
-            "workflows": [
-                {"template": "profile-ci", "profile": "cmake-mpi"},
-                {"template": "dependency-review"},
-            ]
-        }
-        # Hit Enter for confirmation (uses default: True)
-        # Hit Enter for self-hosted default (uses default: True)
-        # Hit Enter for runner labels (uses default: self-hosted)
-        # Hit Enter for multichoice (uses preselected defaults: option 3 and option 2)
-        # Hit Enter for manual build (default n)
-        # Hit Enter for build commands (default)
-        # Hit Enter for rank counts (default)
-        # Hit Enter for compilers (default gcc)
-        # Hit Enter for OpenMP threads (default 2)
-        # Hit Enter for test commands (default)
-        # Hit Enter for install system deps (default n)
-        # Hit Enter for runner dependencies (default)
-        # Hit Enter for ccache (default)
-        # Hit Enter for opencl (default)
-        # Hit Enter for paths (default)
-        # Hit Enter for triggers (default)
-        # Hit Enter for status check name (default)
-        # Hit Enter for dependency review severity (default)
-        # Hit Enter for dependency review allow_licenses (default)
-        # Hit Enter for dependency review deny_licenses (default)
-        # Hit Enter for dependency review comment_summary (default)
-        user_input = "\n" * 21
-        in_stream = io.StringIO(user_input)
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(session=session, in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 2)
-        templates = [w.get("template") for w in stage["workflows"]]
-        self.assertIn("profile-ci", templates)
-        self.assertIn("dependency-review", templates)
-
-    def test_prompt_cmake_mpi_ci_options_interactive_flow(self):
-        # 1. Manual build: y
-        # 2. Build commands: "ninja"
-        # 3. Rank counts: "1, 2, 8"
-        # 4. Compilers: "gcc, clang"
-        # 5. OpenMP threads: "4"
-        # 6. Test commands: "ctest"
-        # 7. Install system deps: y
-        # 8. Runner deps: "openmpi-bin"
-        # 9. Compiler cache: y
-        # 10. OpenCL: n
-        # 11. Paths: "src/**"
-        # 12. Triggers: "pull_request, push"
-        # 13. Status check name: "smoke-test"
-        # 14. Post-merge commands: "echo deploy"
-        # 15. Extended ranks: "8"
-        user_input = "y\nninja\n1, 2, 8\ngcc, clang\n4\nctest\ny\nopenmpi-bin\ny\nn\nsrc/**\npull_request, push\nsmoke-test\necho deploy\n8\n"
-        in_stream = io.StringIO(user_input)
-        out_stream = io.StringIO()
-
-        opts = prompt_cmake_mpi_ci_options(in_stream=in_stream, out_stream=out_stream)
-        self.assertTrue(opts["manual_build"])
-        self.assertEqual(opts["build_commands"], ["ninja"])
-        self.assertEqual(opts["ranks"], [1, 2, 8])
-        self.assertEqual(opts["compilers"], ["gcc", "clang"])
-        self.assertEqual(opts["omp_threads"], 4)
-        self.assertEqual(opts["test_commands"], ["ctest"])
-        self.assertTrue(opts["install_system_deps"])
-        self.assertEqual(opts["runner_dependencies"], ["openmpi-bin"])
-        self.assertTrue(opts["ccache"])
-        self.assertFalse(opts["opencl"])
-        self.assertEqual(opts["paths"], ["src/**"])
-        self.assertEqual(opts["triggers"], ["pull_request", "push"])
-        self.assertEqual(opts["status_check_name"], "smoke-test")
-        self.assertEqual(opts["post_merge_commands"], ["echo deploy"])
-        self.assertEqual(opts["extended_ranks"], [8])
-
-    def test_prompt_workflows_stage_selects_both_python_and_cmake_profiles_without_collision(self):
-        # 1. Confirm staging workflows: y
-        # 2. Self-hosted default: \n (Yes)
-        # 3. Runner labels: \n (self-hosted)
-        # 4. Select both Scientific Python CI (option 3) and CMake / MPI CI (option 4): "3, 4"
-        # Python prompts:
-        # 5. Python versions: "3.11, 3.12"
-        # 5a. Python setup mode: default
-        # 6. Package manager: pip
-        # 6a. Install commands: skip (blank)
-        # 7. Test commands: default
-        # 8. Git LFS: n
-        # 9. Lint commands: skip (blank)
-        # 10. Dependency cache: y
-        # 10a. Triggers: default (pull_request)
-        # CMake prompts:
-        # 11. Manual build: n
-        # 12. CMake build commands: default
-        # 13. MPI rank counts: default
-        # 14. Compilers: default (gcc)
-        # 15. OpenMP threads: default (2)
-        # 16. Test commands: default
-        # 17. Install system dependencies: default (No on self-hosted)
-        # 18. Runner dependencies: default
-        # 19. Compiler cache: default
-        # 20. OpenCL: n
-        # 21. Paths: default
-        # 22. Triggers: default
-        # 23. Status check name: default
-        user_input = "y\n\n\n3, 4\n3.11, 3.12\n\npip\n\n\nn\n\ny\n\nn\n\n\n\n\n\n\n\n\nn\n\n\n\n"
-        in_stream = io.StringIO(user_input)
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 2)
-
-        py_wf = next(w for w in stage["workflows"] if w.get("profile") == "python")
-        cmake_wf = next(w for w in stage["workflows"] if w.get("profile") == "cmake-mpi")
-
-        # Distinct filenames avoid collision
-        self.assertEqual(py_wf["filename"], "python-ci.yml")
-        self.assertEqual(cmake_wf["filename"], "cmake-ci.yml")
-        self.assertNotEqual(py_wf["filename"], cmake_wf["filename"])
-
-        # Validate with policy validator
-        policy = {"version": 1, "stages": [stage]}
-        self.assertEqual(validate_policy(policy), [stage])
 
 
 if __name__ == "__main__":

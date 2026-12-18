@@ -1,10 +1,8 @@
-"""Tests for container-publish workflow alignment with self-hosted runners, triggers, and interactive setup."""
+"""Tests for container-publish workflow alignment with self-hosted runners and triggers."""
 
-import io
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import MagicMock
 
 try:
     import yaml
@@ -15,8 +13,6 @@ SCRIPTS_DIR = str(Path(__file__).resolve().parents[1] / "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from interactive import Session
-from interactive_workflows_rulesets import prompt_workflows_stage
 import install_github_workflows as installer
 from install_github_workflows import (
     DEFAULT_CHECKOUT_SHA,
@@ -229,70 +225,6 @@ class ContainerPublishWorkflowTests(unittest.TestCase):
             self.assertIn("workflow_dispatch", on)
             self.assertEqual(on["push"]["branches"], ["main", "v*"])
             self.assertEqual(on["schedule"], [{"cron": "0 2 * * *"}])
-
-    def test_interactive_setup_prompts_custom_options(self):
-        """Interactive setup prompts for triggers, registry, dockerfile, context, and tags."""
-        # 1. confirm workflows: y
-        # 2. use self-hosted default Yes: \n
-        # 3. runner labels default self-hosted: \n
-        # 4. select workflows: 5 (container-publish)
-        # 5. triggers: pull_request, push, workflow_dispatch
-        # 6. registry: quay.io
-        # 7. dockerfile: deploy/Dockerfile
-        # 8. context: ./services
-        # 9. tags: quay.io/org/repo:edge, quay.io/org/repo:${{ github.sha }}
-        in_stream = io.StringIO(
-            "y\n\n\n5\n"
-            "pull_request, push, workflow_dispatch\n"
-            "quay.io\n"
-            "deploy/Dockerfile\n"
-            "./services\n"
-            "quay.io/org/repo:edge, quay.io/org/repo:${{ github.sha }}\n"
-        )
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        self.assertEqual(len(stage["workflows"]), 1)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["template"], "container-publish")
-        self.assertEqual(wf["triggers"], ["pull_request", "push", "workflow_dispatch"])
-        self.assertEqual(wf["registry"], "quay.io")
-        self.assertEqual(wf["dockerfile"], "deploy/Dockerfile")
-        self.assertEqual(wf["context"], "./services")
-        self.assertEqual(
-            wf["tags"],
-            ["quay.io/org/repo:edge", "quay.io/org/repo:${{ github.sha }}"],
-        )
-        self.assertEqual(wf["runs_on"], "self-hosted")
-
-        rendered = render(wf).decode("utf-8")
-        if yaml is not None:
-            parsed = yaml.safe_load(rendered)
-            self.assertEqual(parsed["jobs"]["publish-container"]["runs-on"], "self-hosted")
-            steps = parsed["jobs"]["publish-container"]["steps"]
-            build_step = next(s for s in steps if "docker/build-push-action" in s.get("uses", ""))
-            self.assertEqual(build_step["with"]["file"], "deploy/Dockerfile")
-            self.assertEqual(build_step["with"]["context"], "./services")
-
-    def test_interactive_setup_inherits_custom_hosted_runner(self):
-        """Container workflow inherits user-specified global runner."""
-        # 1. confirm workflows: y
-        # 2. use self-hosted: n
-        # 3. hosted runner: ubuntu-22.04
-        # 4. select workflows: 5 (container-publish)
-        # 5-9: accept all defaults (\n * 5)
-        in_stream = io.StringIO("y\nn\nubuntu-22.04\n5\n\n\n\n\n\n")
-        out_stream = io.StringIO()
-
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["runs_on"], "ubuntu-22.04")
-        rendered = render(wf).decode("utf-8")
-        if yaml is not None:
-            parsed = yaml.safe_load(rendered)
-            self.assertEqual(parsed["jobs"]["publish-container"]["runs-on"], "ubuntu-22.04")
 
 
 if __name__ == "__main__":

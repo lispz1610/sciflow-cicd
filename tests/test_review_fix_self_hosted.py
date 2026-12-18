@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import pathlib
 import sys
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = ROOT_DIR / "scripts"
@@ -24,9 +23,7 @@ except ImportError:
     yaml = None
 
 import install_github_workflows as installer
-import interactive_workflows_rulesets as interactive_mod
 import runner_support
-from interactive_workflows_rulesets import prompt_workflows_stage
 from runner_support import format_runs_on, is_self_hosted, validate_runs_on
 from scripts.doctor import audit_repository_controls
 from scripts import setup_github_repo
@@ -132,7 +129,7 @@ class TestReviewFixSelfHosted(unittest.TestCase):
         self.assertIn(expected_if, content)
 
     # -------------------------------------------------------------------------
-    # Finding 2: Schedule cron expression validation and interactive prompting
+    # Finding 2: Schedule cron expression validation
     # -------------------------------------------------------------------------
 
     def test_finding2_schedule_trigger_requires_schedule_key(self):
@@ -202,45 +199,6 @@ class TestReviewFixSelfHosted(unittest.TestCase):
         content = installer.render(spec).decode("utf-8")
         self.assertIn("  schedule:\n    - cron: \"0 2 * * 1\"\n    - cron: \"0 12 * * 5\"\n", content)
 
-    def test_finding2_interactive_prompt_schedule_for_pr_ci(self):
-        """Interactive setup prompts for schedule cron when schedule trigger chosen."""
-        # 1. confirm: y
-        # 2. runner: default self-hosted (\n)
-        # 3. runner labels: default (\n)
-        # 4. multichoice: 1 (Standard CI)
-        # 5. commands: default (\n)
-        # 6. triggers: pull_request, schedule
-        # 7. schedule cron: 0 4 * * 0
-        # 8. paths: default none (\n)
-        # 9. override runner: default No (\n)
-        in_stream = io.StringIO("y\n\n\n1\n\npull_request, schedule\n0 4 * * 0\n\n\n")
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertIn("schedule", wf["triggers"])
-        self.assertEqual(wf["schedule"], ["0 4 * * 0"])
-
-    def test_finding2_interactive_prompt_schedule_for_container_publish(self):
-        """Interactive setup prompts for schedule cron when schedule trigger chosen for container."""
-        # 1. confirm: y
-        # 2. runner: default (\n)
-        # 3. labels: default (\n)
-        # 4. multichoice: 5 (Container publish)
-        # 5. triggers: schedule, push
-        # 6. schedule cron: 0 1 * * *
-        # 7. registry: default (\n)
-        # 8. dockerfile: default (\n)
-        # 9. context: default (\n)
-        # 10. tags: default (\n)
-        in_stream = io.StringIO("y\n\n\n5\nschedule, push\n0 1 * * *\n\n\n\n\n")
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertIn("schedule", wf["triggers"])
-        self.assertEqual(wf["schedule"], ["0 1 * * *"])
-
     # -------------------------------------------------------------------------
     # Finding 3: paths filter in pr-ci
     # -------------------------------------------------------------------------
@@ -299,23 +257,6 @@ class TestReviewFixSelfHosted(unittest.TestCase):
             }
             with self.assertRaises(ValueError):
                 installer.render(spec)
-
-    def test_finding3_interactive_prompt_paths_for_pr_ci(self):
-        """Interactive setup prompts for optional paths filter in PR CI."""
-        # 1. confirm: y
-        # 2. runner: default (\n)
-        # 3. labels: default (\n)
-        # 4. multichoice: 1 (Standard CI)
-        # 5. commands: default (\n)
-        # 6. triggers: default (\n)
-        # 7. paths: src/**, tests/**
-        # 8. override runner: default No (\n)
-        in_stream = io.StringIO("y\n\n\n1\n\n\nsrc/**, tests/**\n\n")
-        out_stream = io.StringIO()
-        stage = prompt_workflows_stage(in_stream=in_stream, out_stream=out_stream)
-        self.assertIsNotNone(stage)
-        wf = stage["workflows"][0]
-        self.assertEqual(wf["paths"], ["src/**", "tests/**"])
 
     # -------------------------------------------------------------------------
     # Finding 4: omp_threads scalar setting

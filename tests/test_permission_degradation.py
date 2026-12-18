@@ -1,8 +1,11 @@
 import io
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -12,8 +15,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from configure_github_repo import ApiError
-from interactive import format_inventory_summary
-from interactive_apply import format_apply_summary, format_dry_run_summary
+from scripts.headless import run_headless_apply
 from setup_github_repo import inventory, run_policy
 
 
@@ -152,12 +154,6 @@ class PermissionDegradationTests(unittest.TestCase):
         self.assertEqual(inv["dependency_graph"]["status"], "inaccessible")
         self.assertIn("Settings > Code security and analysis", inv["dependency_graph"]["guidance"])
 
-        # Format summary produces human-readable output containing Settings paths
-        summary = format_inventory_summary(inv)
-        self.assertIn("Inaccessible (HTTP 403; configure in Settings > Actions > General)", summary)
-        self.assertIn("Inaccessible (HTTP 403; configure in Settings > Code security and analysis)", summary)
-        self.assertIn("Inaccessible (HTTP 403; configure in Settings > Rules > Rulesets)", summary)
-
     def test_dry_run_optional_capabilities_http_403_produces_clean_warnings_and_guidance(self):
         class DeniedPreflightApi(CleanBaseApi):
             def request(self, method, path, payload=None):
@@ -201,11 +197,6 @@ class PermissionDegradationTests(unittest.TestCase):
         # Dry run did not halt prematurely: features stage was also evaluated
         stages_evaluated = {c["stage"] for c in result["changes"]}
         self.assertIn("features", stages_evaluated)
-
-        # Formatted dry run summary displays Guidance lines
-        summary = format_dry_run_summary(result)
-        self.assertIn("Guidance: Configure CodeQL manually in GitHub Settings > Code security and analysis", summary)
-        self.assertIn("Warnings:", summary)
 
     def test_dry_run_unsupported_features_fail_with_actionable_guidance(self):
         # 1. Private repository rulesets requiring paid plan
@@ -289,11 +280,6 @@ class PermissionDegradationTests(unittest.TestCase):
         self.assertEqual(api.writes, [])
         self.assertTrue(any(c.get("status") == "blocked" for c in result["changes"]))
 
-        # Apply summary formatting includes warnings and guidance
-        summary = format_apply_summary(result)
-        self.assertIn("Blocked: 1", summary)
-        self.assertIn("Warnings and actionable guidance:", summary)
-
     def test_apply_succeeds_for_unblocked_settings_and_workflows_when_optional_capabilities_are_inaccessible(self):
         class DeniedOptionalApi(CleanBaseApi):
             def request(self, method, path, payload=None):
@@ -334,9 +320,6 @@ class PermissionDegradationTests(unittest.TestCase):
         self.assertEqual(dry_run["mode"], "dry-run")
         self.assertIn("warnings", dry_run)
         self.assertTrue(len(dry_run["warnings"]) >= 2)
-        dry_summary = format_dry_run_summary(dry_run)
-        self.assertIn("non-fatal degradation", dry_summary)
-        self.assertIn("Optional capabilities are degraded; unblocked direct settings remain applicable.", dry_summary)
 
         # 2. Apply with accepted dry-run succeeds on unblocked settings and stages Setup PR
         apply_result = run_policy(api, "acme/project", policy, apply=True, accepted_dry_run=dry_run)
@@ -349,21 +332,7 @@ class PermissionDegradationTests(unittest.TestCase):
         self.assertIn("setup_pull_request", apply_result)
         self.assertTrue(any(w[1].startswith("/repos/acme/project/git/refs") for w in api.writes))
 
-        # Apply summary clearly distinguishes degraded capabilities
-        apply_summary = format_apply_summary(apply_result)
-        self.assertIn("non-fatal degraded capabilities: 2", apply_summary)
-        self.assertIn("Verified direct settings are complete; optional capabilities degraded", apply_summary)
-
-    def test_interactive_apply_applies_unblocked_settings_when_optional_capabilities_degraded(self):
-        class MockSession:
-            def __init__(self, api, repository, dry_run_path):
-                self.api = api
-                self.repository = repository
-                self.dry_run_path = dry_run_path
-                self.in_stream = io.StringIO("y\n")
-                self.out_stream = io.StringIO()
-                self.err_stream = io.StringIO()
-
+    def test_headless_apply_applies_unblocked_settings_when_optional_capabilities_degraded(self):
         class DeniedCodeqlApi(CleanBaseApi):
             def request(self, method, path, payload=None):
                 if "/code-scanning/default-setup" in path:
@@ -381,18 +350,32 @@ class PermissionDegradationTests(unittest.TestCase):
             ],
         }
 
-        import tempfile
-        from interactive_apply import run_interactive_apply
         with tempfile.TemporaryDirectory() as tmpdir:
+            policy_path = Path(tmpdir) / "policy.json"
             dry_run_path = Path(tmpdir) / "dry_run.json"
-            session = MockSession(api, "acme/project", dry_run_path)
-            exit_code = run_interactive_apply(session, policy)
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+
+            import contextlib
+            dry_out = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), \
+                 patch.dict(os.environ, {"GITHUB_TOKEN": "mock-token"}), \
+                 contextlib.redirect_stdout(dry_out):
+                dry_code = run_headless_apply(str(policy_path), apply=False)
+            self.assertEqual(dry_code, 0)
+            dry_data = json.loads(dry_out.getvalue())
+            self.assertTrue(dry_data.get("warnings"))
+            dry_run_path.write_text(dry_out.getvalue(), encoding="utf-8")
+
+            apply_out = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), \
+                 patch.dict(os.environ, {"GITHUB_TOKEN": "mock-token"}), \
+                 contextlib.redirect_stdout(apply_out):
+                exit_code = run_headless_apply(str(policy_path), apply=True, dry_run_path=str(dry_run_path))
 
             self.assertEqual(exit_code, 0)
-            self.assertTrue(dry_run_path.exists())
-            out = session.out_stream.getvalue()
-            self.assertIn("non-fatal degradation", out)
-            self.assertIn("Verified direct settings are complete; optional capabilities degraded", out)
+            apply_data = json.loads(apply_out.getvalue())
+            self.assertEqual(apply_data["mode"], "apply")
+            self.assertTrue(any(c.get("status") == "verified" for c in apply_data["changes"]))
             self.assertTrue(api.repo["has_issues"])
 
 

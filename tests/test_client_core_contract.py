@@ -9,10 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.cli import main, run_interactive
+from scripts.cli import main
 from scripts.setup_github_repo import main as direct_policy_main
-from scripts.interactive import Session
-from scripts.interactive_apply import run_interactive_apply
 from api_test_support import CleanRepoApi
 from test_review_setup import review_stage
 
@@ -230,7 +228,7 @@ class TestClientCoreContract(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue())["changes"][0]["availability"], "unsupported")
             self.assertEqual(api.writes, [])
 
-    def test_interactive_setup_stops_at_blocked_dry_run_without_apply_prompt(self):
+    def test_declarative_setup_stops_at_blocked_dry_run_without_apply(self):
         class DeniedApi(CleanRepoApi):
             def request(self, method, path, payload=None):
                 if method == "GET" and path.endswith("/actions/permissions"):
@@ -239,35 +237,31 @@ class TestClientCoreContract(unittest.TestCase):
                 return super().request(method, path, payload)
 
         api = DeniedApi()
-        output = io.StringIO()
-        session = Session("acme/project", api, in_stream=io.StringIO("y\n"),
-                          out_stream=output, err_stream=io.StringIO())
-        code = run_interactive_apply(session, {"version": 2,
-                                                "stages": [{"name": "actions"}]})
+        with tempfile.TemporaryDirectory() as directory:
+            policy_path = Path(directory) / "policy.json"
+            policy_path.write_text(json.dumps({
+                "version": 2,
+                "repository": "acme/project",
+                "stages": [{"name": "actions"}],
+            }))
+            output = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), \
+                 patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}), \
+                 contextlib.redirect_stdout(output):
+                code = main(["dry-run", "--policy", str(policy_path)])
         self.assertEqual(code, 2)
         self.assertIn("inaccessible", output.getvalue())
-        self.assertNotIn("Apply these changes?", output.getvalue())
         self.assertEqual(api.writes, [])
 
-    def test_interactive_and_headless_propose_the_same_issues_change(self):
+    def test_declarative_setup_proposes_applies_and_converges_issues_change(self):
         api = CleanRepoApi()
         with tempfile.TemporaryDirectory() as directory:
             policy_path = Path(directory) / "setup-policy.json"
-            interactive_output = io.StringIO()
-            with patch("scripts.interactive.GitHubApi", return_value=api), \
-                 patch("scripts.policy_assembly.DEFAULT_POLICY_PATH", policy_path), \
-                 patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}):
-                code = run_interactive(
-                    in_stream=io.StringIO("acme/project\n1\nn\nn\nnone\nn\nn\nn\nn\nn\n"),
-                    out_stream=interactive_output,
-                    err_stream=io.StringIO(),
-                    questionnaire=True,
-                )
-            self.assertEqual(code, 0)
-            self.assertIn("PATCH /repos/acme/project", interactive_output.getvalue())
-            self.assertEqual(api.writes, [])
-            self.assertEqual(json.loads(policy_path.read_text())["stages"],
-                             [{"name": "features", "enable": ["issues"], "disable": ["wiki", "projects"]}])
+            policy_path.write_text(json.dumps({
+                "version": 2,
+                "repository": "acme/project",
+                "stages": [{"name": "features", "enable": ["issues"], "disable": ["wiki", "projects"]}],
+            }))
 
             headless_output = io.StringIO()
             with patch("scripts.headless.GitHubApi", return_value=api), \

@@ -1,6 +1,5 @@
 """Tests for P6.6 (#184): Verify security and merge-setting tutorials."""
 
-import io
 import json
 from pathlib import Path
 import re
@@ -26,7 +25,6 @@ from configure_github_repo import (
 from dependabot_generator import render_dependabot_config, validate_dependabot_stage
 from doctor import audit_repository_controls, format_doctor_report, run_doctor
 from install_github_workflows import DEFAULT_CHECKOUT_SHA, DEFAULT_DEPENDENCY_SHA
-from interactive_workflows_rulesets import prompt_rulesets_stage
 from repository_capabilities import classify_capabilities, evaluate_repository_capabilities
 from setup_github_repo import inventory, run_policy, validate_policy
 from test_p3_e2e_validation import P3DisposableRepoApi
@@ -217,26 +215,22 @@ class P6SecurityAndMergeTutorialsTests(unittest.TestCase):
             self.assertIn("dismiss_stale_reviews_on_push", text, f"{doc_name} must document dismiss_stale_reviews_on_push")
             self.assertIn("none", text, f"{doc_name} must document 'none' interactive reviewer input")
 
-        # Verify Interactive prompt_rulesets_stage with 'none'
-        in_stream = io.StringIO("y\n12\nnone\nstatus-check\n")
-        out_stream = io.StringIO()
-        stage = prompt_rulesets_stage(
-            session=None,
-            in_stream=in_stream,
-            out_stream=out_stream,
-            workflows_stage={"workflows": [{"template": "profile-ci", "profile": "python", "status_check_name": "status-check"}]},
-        )
-        self.assertEqual(
-            stage,
-            {
-                "name": "gates",
-                "ruleset_name": "quality-gate",
-                "evidence_pr": 12,
-                "checks": {"status-check": ".github/workflows/ci.yml"},
-                "required_approving_review_count": 0,
-            },
-        )
-        self.assertNotIn("reviewer", stage)
+        # Verify Policy validation accepts solo-maintainer gates stage (required_approving_review_count=0)
+        solo_policy = {
+            "version": 2,
+            "stages": [
+                {
+                    "name": "gates",
+                    "ruleset_name": "quality-gate",
+                    "evidence_pr": 12,
+                    "checks": {"status-check": ".github/workflows/ci.yml"},
+                    "required_approving_review_count": 0,
+                }
+            ],
+        }
+        validated = validate_policy(solo_policy)
+        self.assertEqual(validated[0]["required_approving_review_count"], 0)
+        self.assertNotIn("reviewer", validated[0])
 
         # Verify reconcile_gates produces exact ruleset parameters for solo maintainer
         api = P3DisposableRepoApi(visibility="public", plan="free")

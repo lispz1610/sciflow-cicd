@@ -1,7 +1,11 @@
 """Public client exercise against a disposable scientific repository API."""
 
+import contextlib
 import io
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -10,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from scripts import cli, interactive
+from scripts import headless, setup_github_repo
+from scripts.configure_github_repo import ApiError
 
 
 class OptionalReadApi:
@@ -30,30 +35,37 @@ class OptionalReadApi:
                 "delete_branch_on_merge": False, "allow_update_branch": False,
             }
         if path == base + "/code-scanning/default-setup":
-            raise interactive.ApiError("GET " + path + ": HTTP 403: code scanning is unavailable")
+            raise ApiError("GET " + path + ": HTTP 403: code scanning is unavailable")
         if path.endswith("/rulesets?includes_parents=false&per_page=100&page=1"):
             return 200, []
         return 404, None
 
 
 class ScienceClientExerciseTests(unittest.TestCase):
-    def test_interactive_inventory_survives_optional_codeql_403(self):
+    def test_declarative_inventory_and_dry_run_survive_optional_codeql_403(self):
         api = OptionalReadApi()
-        output = io.StringIO()
-        errors = io.StringIO()
-        session = interactive.Session(
-            repository="acme/science-sandbox", api=api,
-            in_stream=io.StringIO("2\n"), out_stream=output, err_stream=errors,
-        )
-        with patch.object(cli, "init_interactive_session", return_value=session), \
-                patch.object(interactive, "prompt_features_stage", return_value=None), \
-                patch.object(interactive, "prompt_merge_stage", return_value=None), \
-                patch.object(interactive, "prompt_actions_security_stage", return_value=[]), \
-                patch.object(interactive, "prompt_content_stages", return_value=[]), \
-                patch.object(interactive, "prompt_workflows_rulesets_stage", return_value=[]):
-            exit_code = cli.main([])
+        observed = setup_github_repo.inventory(api, "acme/science-sandbox")
+        self.assertEqual(observed["codeql"]["status"], "inaccessible")
+        self.assertEqual(api.writes, [])
+
+        with tempfile.TemporaryDirectory() as directory:
+            policy_path = Path(directory) / "policy.json"
+            policy_path.write_text(json.dumps({
+                "version": 2,
+                "repository": "acme/science-sandbox",
+                "stages": [{"name": "features", "enable": ["issues"]}],
+            }), encoding="utf-8")
+            output = io.StringIO()
+            errors = io.StringIO()
+            with patch("scripts.headless.GitHubApi", return_value=api), \
+                 patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token"}), \
+                 contextlib.redirect_stdout(output), \
+                 contextlib.redirect_stderr(errors):
+                exit_code = headless.run_headless_apply(str(policy_path), apply=False)
+
         self.assertEqual(exit_code, 0, output.getvalue() + errors.getvalue())
-        self.assertEqual(session.inventory["codeql"]["status"], "inaccessible")
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["inventory"]["codeql"]["status"], "inaccessible")
         self.assertEqual(api.writes, [])
         self.assertEqual(errors.getvalue(), "")
 
